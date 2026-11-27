@@ -1,0 +1,371 @@
+/* Styles the shared artwork, inline preview, and focused Board canvas. */
+
+/* Keep the diagram prominent and reveal its edit action on hover or focus. */
+.board-preview {
+  position: relative;
+  display: grid;
+  min-height: 8rem;
+  place-items: center;
+  overflow: hidden;
+  margin-block: 1rem;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  border-radius: 0.8rem;
+  background: var(--surface-editor);
+}
+
+.board-preview .board-edit-button {
+  position: absolute;
+  inset-block-start: 0.5rem;
+  inset-inline-end: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  background: var(--surface-editor);
+}
+
+@media (hover: hover) {
+  .board-preview:not(.board-preview-blank):not(:hover):not(:focus-within) .board-edit-button {
+    opacity: 0;
+  }
+}
+
+.board-preview-blank .board-edit-button {
+  position: static;
+}
+
+.board-preview-art {
+  display: block;
+  width: 100%;
+  height: 11rem;
+}
+
+/* Keep the document identity, history, and primary tools outside the drawing surface. */
+.board-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--surface-editor);
+  container-type: inline-size;
+}
+
+.board-heading,
+.board-history,
+.board-tools,
+.board-back,
+.board-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.board-heading {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-muted) 32%, transparent);
+}
+
+.board-tools {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 0.65rem;
+  inset-inline-start: 0.65rem;
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 55%, transparent);
+  border-radius: 0.65rem;
+  background: var(--surface-toolbar);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--text-primary) 13%, transparent);
+}
+
+.board-tools button {
+  display: grid;
+  place-items: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  padding: 0;
+}
+
+.board-heading {
+  background: var(--surface-toolbar);
+}
+
+.board-document-name {
+  flex: 1 1 4rem;
+  overflow: hidden;
+  padding-inline: 0.15rem;
+  color: var(--text-muted);
+  font-size: 0.83rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.board-back svg {
+  transform: rotate(180deg);
+}
+
+.board-tools button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent-strong);
+}
+
+/* The dot field provides a pan reference without competing with the diagram. */
+.board-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.board-stage,
+.board-preview-blank {
+  background: radial-gradient(circle, color-mix(in srgb, var(--text-muted) 25%, transparent) 1px, transparent 1px) 0 0 / 16px 16px, var(--surface-editor);
+}
+
+.board-surface {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  user-select: none;
+}
+
+.board-surface:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -3px;
+}
+
+.board-surface [data-board-object] {
+  cursor: move;
+}
+
+.board-surface.board-panning,
+.board-surface.board-panning [data-board-object] {
+  cursor: grab;
+}
+
+.board-surface.board-connecting,
+.board-surface.board-connecting [data-board-object] {
+  cursor: crosshair;
+}
+
+.workspace-shell svg.board-surface,
+.workspace-shell svg.board-preview-art {
+  width: 100%;
+}
+
+.workspace-shell svg.board-surface {
+  height: 100%;
+}
+
+.workspace-shell svg.board-preview-art {
+  height: 11rem;
+}
+
+.board-stage-hint {
+  position: absolute;
+  inset-block-start: 0.65rem;
+  inset-inline: 4rem 0.75rem;
+  width: fit-content;
+  margin: 0;
+  padding: 0.45rem 0.62rem;
+  border-radius: 0.45rem;
+  background: var(--surface-toolbar);
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  pointer-events: none;
+}
+
+@container (max-width: 420px) {
+  .board-tools {
+    display: flex;
+    flex-wrap: wrap;
+    inset-inline-end: 0.55rem;
+  }
+
+  .board-stage-hint {
+    inset-block-start: 3.85rem;
+    inset-inline-start: 0.65rem;
+  }
+}
+
+/* Reuse the same artwork colors and outlines for view and edit. */
+.board-artwork {
+  font-family: inherit;
+}
+
+.board-piece-outline {
+  fill: var(--surface-editor);
+  stroke: var(--accent-strong);
+  stroke-width: 1.5;
+}
+
+.board-fill-sage .board-piece-outline {
+  fill: var(--surface-selected);
+}
+
+.board-fill-mist .board-piece-outline {
+  fill: var(--surface-toolbar);
+}
+
+.board-piece-text.board-fill-paper .board-piece-outline {
+  fill: transparent;
+  stroke: transparent;
+}
+
+.board-piece.board-piece-selected .board-piece-outline {
+  stroke: var(--accent-strong);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.board-piece-label,
+.board-link-label,
+.board-collapsed {
+  fill: var(--text-primary);
+  font-size: 14px;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.board-piece-topic .board-piece-label,
+.board-piece-decision .board-piece-label {
+  font-weight: 650;
+}
+
+.board-link,
+.board-link-hit {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.board-link {
+  stroke: var(--accent-strong);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.board-link-hit {
+  stroke: transparent;
+  stroke-width: 14;
+}
+
+.board-link-selected {
+  stroke-width: 4;
+  stroke-dasharray: 5 3;
+}
+
+.board-branch {
+  stroke: var(--text-muted);
+}
+
+.board-arrowhead {
+  fill: var(--accent-strong);
+}
+
+.board-link-label {
+  paint-order: stroke;
+  stroke: var(--surface-editor);
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.board-alignment {
+  stroke: var(--accent-strong);
+  stroke-width: 1;
+  stroke-dasharray: 5 5;
+  pointer-events: none;
+}
+
+/* Float selection tools beside the object and keep zoom controls consistently reachable. */
+.board-selection-tools,
+.board-zoom {
+  position: absolute;
+  z-index: 1;
+  padding: 0.35rem;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 55%, transparent);
+  border-radius: 0.62rem;
+  background: var(--surface-toolbar);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--text-primary) 13%, transparent);
+}
+
+.board-selection-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+/* Edit text over its SVG label without adding a form or moving the shape. */
+.board-inline-label {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  min-height: 1.2em;
+  padding: 0;
+  border: 0;
+  border-radius: 0.15rem;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  caret-color: var(--accent-strong);
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  field-sizing: content;
+  resize: none;
+  scrollbar-width: none;
+  transform: translate(-50%, -50%);
+}
+
+.board-inline-connector {
+  background: var(--surface-editor);
+}
+
+.board-quick-add {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid var(--accent-strong);
+  border-radius: 50%;
+  background: var(--surface-editor);
+  color: var(--accent-strong);
+  font-size: 1rem;
+  line-height: 1;
+  transform: translate(2px, -50%);
+  touch-action: none;
+}
+
+.board-connector-draft {
+  pointer-events: none;
+  stroke: var(--accent-strong);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.board-zoom {
+  inset-inline-end: 0.7rem;
+  inset-block-end: 0.65rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.board-zoom output {
+  min-width: 3.25rem;
+  text-align: center;
+}
+
+.board-object-menu {
+  max-height: min(17rem, var(--reka-dropdown-menu-content-available-height, 17rem));
+  max-width: min(17rem, 85vw);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+/* Keep a temporary export SVG available for resolved colors without changing the layout. */
+.board-export-source {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}

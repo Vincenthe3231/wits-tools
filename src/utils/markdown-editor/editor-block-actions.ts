@@ -1,6 +1,6 @@
 /** Provides pointer and keyboard controls for editing and moving Visual blocks. */
 import type { Editor } from "@tiptap/vue-3";
-import type { ResolvedPos } from "@tiptap/pm/model";
+import type { Node, ResolvedPos } from "@tiptap/pm/model";
 
 import {
   activeBlock,
@@ -11,6 +11,7 @@ import {
   replaceBlocks,
   type Block,
   type BlockAction,
+  type BlockValidator,
 } from "./visual-blocks";
 
 // Resolve all schema-admissible insertion boundaries, including nested containers.
@@ -44,11 +45,13 @@ export function blockDestinations(editor: Editor, block: Block) {
   return destinations;
 }
 
-// Apply menu edits using the same schema and Markdown guard as dragging.
+// Apply menu edits using the same validation as dragging and let native copies renew IDs.
 export function editBlock(
   editor: Editor,
   block: Block,
   action: "above" | "below" | "duplicate" | "delete" | BlockAction,
+  validate?: BlockValidator,
+  copyBlock?: (node: Node) => Node,
 ) {
   const { tr } = editor.state;
   const end = block.pos + block.node.nodeSize;
@@ -75,7 +78,7 @@ export function editBlock(
     const type = block.node.type.name;
     node =
       action === "duplicate"
-        ? block.node
+        ? copyBlock?.(block.node) ?? block.node
         : ["listItem", "taskItem"].includes(type)
           ? block.node.type.createAndFill()
           : makeBlock(editor, blockActions[0]);
@@ -93,19 +96,20 @@ export function editBlock(
   if (!replaceBlocks(tr, from, to, node ?? undefined)) {
     return "That action is unavailable in this container.";
   }
-  return commitBlocks(editor, tr, from + Number(Boolean(node)));
+  return commitBlocks(editor, tr, from + Number(Boolean(node)), validate);
 }
 
 // Use the same move operation for neighboring blocks and the destination picker.
-export function moveAdjacent(editor: Editor, block: Block, direction: -1 | 1) {
+export function moveAdjacent(editor: Editor, block: Block, direction: -1 | 1, validate?: BlockValidator) {
   if (direction === -1 && block.index > 0) {
-    return moveBlock(editor, block, block.pos - block.parent.child(block.index - 1).nodeSize);
+    return moveBlock(editor, block, block.pos - block.parent.child(block.index - 1).nodeSize, validate);
   }
   if (direction === 1 && block.index + 1 < block.parent.childCount) {
     return moveBlock(
       editor,
       block,
       block.pos + block.node.nodeSize + block.parent.child(block.index + 1).nodeSize,
+      validate,
     );
   }
   return "There is no block in that direction.";
@@ -119,6 +123,12 @@ export function blockAtPoint(editor: Editor, x: number, y: number) {
   }
   // Outer list gutters and quote edges provide a target for moving the whole container.
   const $pos = editor.state.doc.resolve(hit.pos);
+  // Atomic block views such as Boards report their boundary as the closest text position.
+  const atom = hit.inside >= 0 ? editor.state.doc.nodeAt(hit.inside) : undefined;
+  if (atom?.isBlock && atom.isAtom) {
+    const boundary = editor.state.doc.resolve(hit.inside);
+    return { pos: hit.inside, node: atom, parent: boundary.parent, index: boundary.index() };
+  }
   for (let depth = 1; depth <= $pos.depth; depth += 1) {
     const node = $pos.node(depth);
     const pos = $pos.before(depth);

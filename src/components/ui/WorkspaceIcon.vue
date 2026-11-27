@@ -3,7 +3,8 @@
 // Icons inherit the label and color of the control or surface around them.
 defineProps<{
   name: "brand" | "home" | "document" | "search" | "arrow" | "sun" | "theme" | "sidebar" | "globe" | "trash" | "lock" | "reload"
-    | "new-document" | "folder" | "chevron" | "list" | "grid" | "more" | "pin" | "visual-document" | "house";
+    | "new-document" | "folder" | "chevron" | "list" | "grid" | "more" | "pin" | "visual-document" | "house"
+    | "pointer" | "pan" | "note" | "text" | "mind-map" | "flowchart" | "connector";
 }>();
 </script>
 
@@ -34,6 +35,14 @@ defineProps<{
     <path v-else-if="name === 'grid'" d="M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z" />
     <path v-else-if="name === 'more'" d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" />
     <path v-else-if="name === 'pin'" d="m15 3 6 6-4 1-3 3v4l-2 2-7-7 2-2h4l3-3zM8 16l-5 5" />
+    <!-- Match the focused canvas controls to the shared workspace icon style. -->
+    <path v-else-if="name === 'pointer'" d="M5 3v15l4.5-4 3 6 2.5-1.3-3-6H18z" />
+    <path v-else-if="name === 'pan'" d="M7 11V6a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-5a1.5 1.5 0 0 1 3 0v5-3a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-12 2l-3-4a1.5 1.5 0 0 1 2-2l1 1z" />
+    <path v-else-if="name === 'note'" d="M4 4h16v10l-6 6H4zM14 20v-6h6M8 8h8m-8 4h3" />
+    <path v-else-if="name === 'text'" d="M4 7V4h16v3M12 4v16m-4 0h8" />
+    <path v-else-if="name === 'mind-map'" d="M3 10h5v5H3zM16 3h5v5h-5zm0 13h5v5h-5zM8 12h4m0-7v13m0-13h4m-4 13h4" />
+    <path v-else-if="name === 'flowchart'" d="m12 3 6 5-6 5-6-5zM12 13v4m-7 0h14v4H5z" />
+    <path v-else-if="name === 'connector'" d="M4 18h5v-6h9m-3-3 3 3-3 3M4 18h.01" />
     <path
       v-else-if="name === 'search'"
       d="M20 20l-4.25-4.25M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z"

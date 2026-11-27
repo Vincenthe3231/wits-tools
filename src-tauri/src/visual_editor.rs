@@ -18,6 +18,50 @@ use crate::markdown_editor::{
 const EXTENSION: &str = "witsdoc";
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
+// Save the browser-encoded raster bytes using the same atomic writers as native documents.
+#[tauri::command]
+pub async fn visual_export_board_png(
+    app: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> EditorResult<bool> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(EditorError::new(
+            EditorErrorCode::UnsupportedImageType,
+            "Expected a PNG image.",
+        ));
+    };
+    ensure_size(bytes.len())?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(EditorError::new(
+            EditorErrorCode::UnsupportedImageType,
+            "Expected a PNG image.",
+        ));
+    }
+    let Some(target) = app
+        .dialog()
+        .file()
+        .add_filter("PNG image", &["png"])
+        .set_file_name("Board.png")
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let target = target.into_path().map_err(|error| {
+        EditorError::new(EditorErrorCode::InvalidDestination, error.to_string())
+    })?;
+    match target.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) if extension.eq_ignore_ascii_case("png") => write_recovery(&target, bytes)?,
+        None => write_attachment(&target.with_extension("png"), bytes)?,
+        _ => {
+            return Err(EditorError::new(
+                EditorErrorCode::InvalidDestination,
+                "Choose a .png destination.",
+            ));
+        }
+    }
+    Ok(true)
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VisualDocument {
     version: u32,

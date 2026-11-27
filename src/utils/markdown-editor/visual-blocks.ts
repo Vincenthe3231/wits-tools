@@ -20,12 +20,20 @@ export const blockActions = [
 
 export type BlockAction = (typeof blockActions)[number];
 export type Block = { pos: number; node: Node; parent: Node; index: number };
+export type BlockValidator = (editor: Editor, doc: Node) => string | undefined;
 
 const UNSAFE_EDIT = "This change would lose structure when saved as Markdown.";
 
 // Find the nearest meaningful block. A list item's first text block represents the item.
 export function activeBlock($pos: ResolvedPos): Block | undefined {
   let depth = $pos.depth;
+  // Treat a table as one block so the gutter cannot move individual cells.
+  for (let level = 1; level <= depth; level += 1) {
+    if ($pos.node(level).type.spec.tableRole === "table") {
+      depth = level;
+      break;
+    }
+  }
   if (
     depth > 1 &&
     $pos.index(depth - 1) === 0 &&
@@ -81,30 +89,45 @@ export function replaceBlocks(tr: Transaction, from: number, to: number, node?: 
   ).failed;
 }
 
-// Check the saved representation before adding anything to the undo history.
-export function commitBlocks(editor: Editor, tr: Transaction, focus: number): string | undefined {
+// Keep Markdown's round-trip guard even when the same controls edit a native document.
+function validateMarkdownBlocks(editor: Editor, doc: Node): string | undefined {
   try {
-    tr.doc.check();
     const markdown = editor.markdown;
     if (!markdown) {
       return UNSAFE_EDIT;
     }
-    const exported = markdown.serialize(tr.doc.toJSON());
+    const exported = markdown.serialize(doc.toJSON());
     const parsed = editor.schema.nodeFromJSON(markdown.parse(exported));
     const reopened = parsed.childCount ? parsed : editor.schema.topNodeType.createAndFill();
-    if (!reopened?.eq(tr.doc)) {
+    if (!reopened?.eq(doc)) {
       return UNSAFE_EDIT;
     }
-    tr.setSelection(Selection.near(tr.doc.resolve(Math.min(focus, tr.doc.content.size))));
-    editor.view.dispatch(closeHistory(tr).scrollIntoView());
-    editor.view.focus();
   } catch {
     return UNSAFE_EDIT;
   }
 }
 
+// Validate before dispatch so a failed block operation leaves the document and history intact.
+export function commitBlocks(
+  editor: Editor,
+  tr: Transaction,
+  focus: number,
+  validate: BlockValidator = validateMarkdownBlocks,
+): string | undefined {
+  try {
+    tr.doc.check();
+    const error = validate(editor, tr.doc);
+    if (error) return error;
+    tr.setSelection(Selection.near(tr.doc.resolve(Math.min(focus, tr.doc.content.size))));
+    editor.view.dispatch(closeHistory(tr).scrollIntoView());
+    editor.view.focus();
+  } catch {
+    return validate === validateMarkdownBlocks ? UNSAFE_EDIT : "This change would make the document invalid.";
+  }
+}
+
 // Move a subtree as a unit. Remove empty list or quote wrappers when moving their only child.
-export function moveBlock(editor: Editor, source: Block, destination: number): string | undefined {
+export function moveBlock(editor: Editor, source: Block, destination: number, validate?: BlockValidator): string | undefined {
   const { doc, tr } = editor.state;
   const end = source.pos + source.node.nodeSize;
   if (destination >= source.pos && destination <= end) {
@@ -142,5 +165,5 @@ export function moveBlock(editor: Editor, source: Block, destination: number): s
   if (!replaceBlocks(tr, from, to)) {
     return "Moving this block would leave its original container invalid.";
   }
-  return commitBlocks(editor, tr, tr.mapping.slice(1).map(inserted, -1) + 1);
+  return commitBlocks(editor, tr, tr.mapping.slice(1).map(inserted, -1) + 1, validate);
 }

@@ -1,0 +1,41 @@
+/* Shares rich-text spacing and block gutter geometry across the two editors. */
+
+/* Fill the available pane while leaving room for block controls and list markers. */
+.editor-writing-surface {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+}
+
+.editor-writing-surface > .tiptap {
+  flex: 1;
+  min-width: 0;
+  padding: clamp(1rem, 3vw, 2rem);
+  padding-inline-start: clamp(2.75rem, 5vw, 4rem);
+  outline: none;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  caret-color: var(--accent-strong);
+}
+
+:where(.editor-writing-surface > .tiptap) > * {
+  margin-block: 0 0.7em;
+}
+
+/* Anchor block controls to the pane edge independently of paragraph indentation. */
+.editor-block-gutter {
+  position: absolute;
+  z-index: 3;
+  inset-inline-start: 8px;
+  display: flex;
+  gap: 2px;
+}
+
+.editor-gutter-button {
+  display: grid;
+  width: 24px;
+  min-height: 28px;
+  padding: 0;
+  place-items: center;
+  color: var(--accent-strong);
+}

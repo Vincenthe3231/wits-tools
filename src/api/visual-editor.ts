@@ -27,6 +27,8 @@ export const visualEditor = {
   readDraft: () => editorInvoke<VisualSnapshot | null>("recoveryRead", "visual_read_draft"),
   writeDraft: (snapshot: VisualSnapshot | null) =>
     editorInvoke<void>("recoveryWrite", "visual_write_draft", { snapshot }),
+  exportBoardPng: (bytes: ArrayBuffer) =>
+    editorInvoke<boolean>("exportBoard", "visual_export_board_png", bytes),
 };
 
 // Library metadata is optional and is read without opening a document session.

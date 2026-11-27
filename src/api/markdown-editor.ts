@@ -24,7 +24,7 @@ export type EditorErrorCode = (typeof nativeCodes)[number]
 
 export type EditorOperation =
   | "open" | "save" | "saveAs" | "reset" | "recoveryRead" | "recoveryWrite"
-  | "pasteImage" | "insertImage" | "previewImage" | "copyImage" | "visual" | "exportPackage";
+  | "pasteImage" | "insertImage" | "previewImage" | "copyImage" | "visual" | "exportPackage" | "exportBoard";
 
 export class EditorFailure extends Error {
   // Retain unknown causes for debugging while exposing only typed fields to presentation.

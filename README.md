@@ -147,6 +147,18 @@ Use **Export package** from Source or Formatted to write a copy of the current M
 
 Choose **New > Visual Editor** to write formatted prose, add a checklist, edit a table, or insert a local image. Use **Save** or **Save As** to choose a `.witsdoc` file. Embedded PNG, JPEG, GIF, and WebP images travel with the file. Visual recovery holds an unsaved draft separately from Markdown. If the original file changes outside the app, use **Save As** to keep your edits.
 
+Type **/** to search for a block, or click the **+** beside an active blank line. Select text to reveal formatting. Click inside a table for its row and column actions.
+
+### Boards
+
+In Visual Editor, use **/** or the gutter **+** and select **Board**, **Mind map**, or **Flowchart**. Each opens the same canvas and can hold sticky notes, text, mind maps, shapes, and connectors. **Back to document** returns to the inline preview. Board undo and redo apply within the canvas.
+
+Choose a canvas tool, then click where you want to place the object. Double-click an object or press **F2** to edit its text in place. **Enter** accepts the edit, **Shift+Enter** adds a line, and **Esc** cancels. With a topic selected, press **Tab** to add a child, **Enter** to add a sibling, or **Shift+Tab** to insert a parent. The **+** beside a topic adds a child. Click the **+** beside a flowchart shape to add a connected step, or drag it to connect two existing shapes.
+
+Use the **Objects** menu to select by keyboard. Arrow keys move freeform shapes and top-level mind maps. Choose **Connect**, then select the start and destination shapes. Use **Fit** to see the full diagram.
+
+In the canvas header, choose **Export PNG** and a pixel size. The high-resolution option uses up to four times the base pixel density and exports the entire Board.
+
 ## Crawler and Media Downloads
 
 Open **Crawler** in the dashboard. **Crawl** collects pages within the seed URL paths by default. Expand **Advanced settings** to allow additional domains, enter exclusions, or set a proxy. **Auto** uses the Rust HTTP crawler and launches Obscura for sparse or failed pages. **Browser** uses Obscura for page traversal and **Static** runs without a browser. Use **Choose folder** under **Download path** to save assets in a per-job subfolder at your chosen destination. Leaving it blank saves assets in WITS Tools app data. Deleting a job keeps files saved in a custom folder. Job history is stored in app data, and **Export JSON** saves the selected job and its page and asset records.

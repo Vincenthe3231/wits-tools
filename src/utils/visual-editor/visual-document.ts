@@ -1,13 +1,15 @@
 /** Defines the self-contained Visual schema and validates content before adoption. */
-import { Extension, Node, type JSONContent } from "@tiptap/core";
+import { Extension, Node, type JSONContent, type NodeViewRenderer } from "@tiptap/core";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
-import { type Schema } from "@tiptap/pm/model";
+import { Fragment, type Node as DocumentNode, type Schema } from "@tiptap/pm/model";
 import { goToNextCell, tableEditing, tableNodes } from "@tiptap/pm/tables";
 import StarterKit from "@tiptap/starter-kit";
 
 import { EditorFailure } from "../../api/markdown-editor";
 import type { VisualDocument } from "../../api/visual-editor";
+import { boardId, validBoardObjects } from "./board";
+import type { BlockValidator } from "../markdown-editor/visual-blocks";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -71,23 +73,38 @@ const DocumentImage = Node.create({
   }],
 });
 
-// Reserve a stable Board node so the next phase can add canvas editing without a file migration.
-const BoardBlock = Node.create({
+// Keep the existing native node shape and give copied HTML boards a fresh identity.
+const BoardBlock = Node.create<{ openBoard: (id: string) => void; preview?: NodeViewRenderer }>({
   name: "board",
   group: "block",
   atom: true,
   addAttributes: () => ({ id: { default: null }, objects: { default: [] } }),
-  renderHTML: () => ["div", { "data-type": "board" }, "Board"],
+  addOptions: () => ({ openBoard: () => undefined }),
+  parseHTML: () => [{
+    tag: "div[data-board-objects]",
+    getAttrs: (element) => {
+      try {
+        const objects: unknown = JSON.parse(element.getAttribute("data-board-objects") ?? "");
+        return validBoardObjects(objects) ? { id: boardId(), objects } : false;
+      } catch {
+        return false;
+      }
+    },
+  }],
+  renderHTML: ({ node }) => ["div", { "data-board-objects": JSON.stringify(node.attrs.objects) }, "Board"],
+  addNodeView() {
+    return this.options.preview ?? null;
+  },
 });
 
-export const visualExtensions = () => [
+export const visualExtensions = (openBoard?: (id: string) => void, preview?: NodeViewRenderer) => [
   StarterKit.configure({ link: { openOnClick: false }, trailingNode: false }),
   TaskList,
   TaskItem.configure({ nested: true }),
   ...tableExtensions,
   TableEditing,
   DocumentImage,
-  BoardBlock,
+  BoardBlock.configure(openBoard ? { openBoard, preview } : {}),
 ];
 
 // Check the entire structure before replacing an existing editor session.
@@ -98,23 +115,44 @@ export function validateVisualDocument(document: VisualDocument, schema: Schema)
   try {
     const root = schema.nodeFromJSON(document.content);
     root.check();
-    const boardIds = new Set<string>();
-    root.descendants((node) => {
-      if (node.type.name === "documentImage" &&
-          (!validImageSource(node.attrs.src) || typeof node.attrs.alt !== "string")) {
-        throw new Error("Invalid image");
-      }
-      if (node.type.name === "board") {
-        const { id, objects } = node.attrs;
-        if (typeof id !== "string" || !id || boardIds.has(id) || !Array.isArray(objects)) {
-          throw new Error("Invalid Board");
-        }
-        boardIds.add(id);
-      }
-    });
+    checkVisualAssets(root);
   } catch (cause) {
     throw new EditorFailure("invalidEncoding", "open", cause);
   }
+}
+
+// File adoption and structural edits enforce the same embedded asset invariants.
+function checkVisualAssets(root: DocumentNode) {
+  const boardIds = new Set<string>();
+  root.descendants((node) => {
+    if (node.type.name === "documentImage" &&
+        (!validImageSource(node.attrs.src) || typeof node.attrs.alt !== "string")) {
+      throw new Error("Invalid image");
+    }
+    if (node.type.name === "board") {
+      const { id, objects } = node.attrs;
+      if (typeof id !== "string" || !id || id.length > 120 || boardIds.has(id) || !validBoardObjects(objects)) {
+        throw new Error("Invalid Board");
+      }
+      boardIds.add(id);
+    }
+  });
+}
+
+export const validateVisualBlocks: BlockValidator = (_editor, root) => {
+  checkVisualAssets(root);
+  return undefined;
+};
+
+// Keep internal diagram links intact while giving every duplicated Board its own identity.
+export function copyVisualBlock(node: DocumentNode): DocumentNode {
+  if (node.type.name === "board") {
+    return node.type.create({ ...node.attrs, id: boardId() });
+  }
+  if (!node.childCount) return node;
+  const children: DocumentNode[] = [];
+  node.forEach((child) => children.push(copyVisualBlock(child)));
+  return node.copy(Fragment.fromArray(children));
 }
 
 export const emptyVisualContent = (): JSONContent => ({ type: "doc", content: [{ type: "paragraph" }] });

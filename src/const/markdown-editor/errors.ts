@@ -15,6 +15,7 @@ const titles: Record<EditorOperation, string> = {
   copyImage: "Couldn’t copy the image as a bitmap",
   visual: "Formatted mode couldn’t convert this document",
   exportPackage: "Couldn’t export the Markdown package",
+  exportBoard: "Couldn’t export the Board",
 };
 
 // Keep diagnostic paths and raw exception text out of the visible messages.

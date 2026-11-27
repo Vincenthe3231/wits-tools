@@ -1,6 +1,6 @@
 /* Styles the Visual document with the shared workspace surfaces and type. */
 
-/* Separate file commands from document formatting and keep both rows flexible. */
+/* Keep file commands visible while document tools follow the active block. */
 .visual-document {
   display: flex;
   flex-direction: column;
@@ -9,7 +9,6 @@
 }
 
 .visual-file-toolbar,
-.visual-format-toolbar,
 .visual-actions {
   display: flex;
   flex-wrap: wrap;
@@ -17,15 +16,10 @@
   gap: 0.4rem;
 }
 
-.visual-file-toolbar,
-.visual-format-toolbar {
+.visual-file-toolbar {
   padding: 0.55rem 0.75rem;
   border-bottom: 1px solid var(--surface-selected);
   background: var(--surface-toolbar);
-}
-
-.visual-format-toolbar {
-  background: var(--surface-editor);
 }
 
 .visual-file-name {
@@ -45,7 +39,7 @@
   color: var(--text-muted);
 }
 
-.visual-format-toolbar button[aria-pressed="true"] {
+.visual-context-toolbar button[aria-pressed="true"] {
   color: var(--text-primary);
   background: var(--surface-selected);
   box-shadow: inset 0 -2px var(--accent-strong);
@@ -61,35 +55,114 @@
   margin: 0;
 }
 
-/* Let the prose scroll inside a readable column. Wide tables fit the document area. */
-.visual-document-scroll {
+/* Let the document use the full pane and keep the block gutter anchored to its edge. */
+.visual-document-pane {
+  position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.visual-document-scroll {
+  height: 100%;
   overflow: auto;
+  background: var(--surface-editor);
 }
 
-.visual-document-body {
-  max-width: 48rem;
-  min-height: 100%;
-  margin-inline: auto;
-}
-
+/* Reserve two controls even where the shared single-handle gutter is narrower. */
 .visual-document-body :deep(.tiptap) {
-  min-height: 55vh;
-  padding: clamp(1rem, 5vw, 3rem);
-  outline: none;
-  overflow-wrap: anywhere;
-  line-height: 1.65;
+  padding-inline-start: 4rem;
 }
 
-.visual-document-body :deep(.tiptap:focus-visible) {
-  box-shadow: inset 2px 0 var(--accent-strong);
+/* The insertion control marks the active blank line without outlining the writing surface. */
+.visual-block-menu,
+.visual-context-toolbar {
+  position: fixed;
+  z-index: 5;
+}
+
+.visual-block-plus {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+/* Keep a rejected block action visible without shifting the document. */
+.visual-block-error {
+  position: absolute;
+  z-index: 3;
+  inset: auto 0.75rem 0.75rem;
+  width: fit-content;
+  margin-inline-start: auto;
+  padding: 0.5rem;
+  border-radius: 0.4rem;
+  background: var(--status-error-surface);
+  color: var(--status-error-text);
+}
+
+.visual-block-menu,
+.visual-context-toolbar {
+  padding: 0.3rem;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 35%, transparent);
+  border-radius: 0.65rem;
+  background: var(--surface-editor);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--text-primary) 13%, transparent);
+}
+
+.visual-context-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+}
+
+.visual-block-menu {
+  width: min(15.5rem, calc(100vw - 1.25rem));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.visual-block-menu-title,
+.visual-block-menu p {
+  padding: 0.35rem 0.55rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.visual-block-search {
+  width: 100%;
+  margin-block-end: 0.3rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--surface-selected);
+  border-radius: 0.4rem;
+  background: var(--surface-editor);
+}
+
+.visual-block-option {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+
+.visual-block-option > span {
+  display: grid;
+  width: 1.5rem;
+  height: 1.5rem;
+  place-items: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.visual-block-option[aria-selected="true"] {
+  background: var(--surface-selected);
+  color: var(--text-primary);
 }
 
 .visual-document-body :deep(h1),
 .visual-document-body :deep(h2),
 .visual-document-body :deep(h3) {
-  margin: 1em 0 0.35em;
   font-weight: 700;
   line-height: 1.25;
 }
@@ -98,7 +171,6 @@
 .visual-document-body :deep(h2) { font-size: 1.5rem; }
 .visual-document-body :deep(h3) { font-size: 1.2rem; }
 
-.visual-document-body :deep(p) { margin: 0.4em 0; }
 .visual-document-body :deep(ul) { list-style: disc; }
 .visual-document-body :deep(ol) { list-style: decimal; }
 .visual-document-body :deep(ul),
@@ -119,6 +191,12 @@
   margin-inline: 0;
   padding-inline-start: 0.85rem;
   border-inline-start: 3px solid var(--accent-strong);
+}
+
+.visual-document-body :deep(hr) {
+  margin-block: 1.25rem;
+  border: 0;
+  border-top: 1px solid var(--surface-selected);
 }
 
 .visual-document-body :deep(code) {

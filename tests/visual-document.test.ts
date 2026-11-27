@@ -3,9 +3,22 @@ import { expect, test } from "bun:test";
 import { getSchema } from "@tiptap/core";
 import { TableMap } from "@tiptap/pm/tables";
 
-import { starterTable, validateVisualDocument, visualExtensions } from "../src/utils/visual-editor/visual-document";
+import { copyVisualBlock, starterTable, validateVisualDocument, visualExtensions } from "../src/utils/visual-editor/visual-document";
 
 const schema = getSchema(visualExtensions());
+
+// Duplicating a container must renew nested Board IDs while preserving the diagrams.
+test("duplicates a nested Board into an independently editable block", () => {
+  const objects = [{ id: "idea", kind: "topic", x: 0, y: 0, fill: "sage", text: "Release" }];
+  const board = schema.nodes.board.create({ id: "release", objects });
+  const quote = schema.nodes.blockquote.create(null, board);
+  const copy = copyVisualBlock(quote);
+  const root = schema.topNodeType.create(null, [quote, copy]);
+
+  expect(copy.firstChild?.attrs.id).not.toBe(board.attrs.id);
+  expect(copy.firstChild?.attrs.objects).toEqual(objects);
+  expect(() => validateVisualDocument({ version: 1, content: root.toJSON() }, schema)).not.toThrow();
+});
 
 // The installed table commands expect structural roles as well as valid cell content.
 test("validates a native document with editable table cells, an image, and a stable Board", () => {

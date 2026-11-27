@@ -19,6 +19,7 @@ import EditorCaret from "./EditorCaret.vue";
 const props = defineProps<{ locked: boolean }>();
 const emit = defineEmits<{ edited: [] }>();
 const surface = ref<HTMLElement>();
+const scrollPane = ref<HTMLElement>();
 const editor = shallowRef<Editor>();
 
 // Reuse the current Visual selection for the picker and clipboard commands.
@@ -316,17 +317,18 @@ defineExpose({
     </div>
 
     <div ref="surface" class="visual-surface" :class="{ 'has-animated-caret': caret }">
-      <div class="visual-scroll" @scroll="positionSlash">
-        <EditorContent :editor="editor" class="visual-content" />
+      <div ref="scrollPane" class="visual-scroll" @scroll="positionSlash">
+        <EditorContent :editor="editor" class="visual-content editor-writing-surface" />
       </div>
       <EditorCaret :caret="caret" :trail="trail" />
 
       <!-- Keep block controls outside ProseMirror so they never become document content. -->
       <VisualBlockControls
-        v-if="editor && surface"
+        v-if="editor && surface && scrollPane"
         ref="controls"
         :editor="editor"
         :surface="surface"
+        :scroll-pane="scrollPane"
         :locked="locked"
         @error="blockError = $event"
       />
@@ -429,25 +431,6 @@ defineExpose({
   overflow: auto;
 }
 
-/* Give the editable root the full pane, including space below a short document. */
-.visual-content {
-  display: flex;
-  min-height: 100%;
-  flex-direction: column;
-}
-
-.visual-content :deep(.tiptap) {
-  flex: 1;
-  min-width: 0;
-  padding: clamp(1rem, 3vw, 2rem);
-  /* Reserve a handle lane beside the text and native list markers. */
-  padding-inline-start: clamp(2.75rem, 5vw, 4rem);
-  outline: none;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-  caret-color: var(--accent-strong);
-}
-
 /* Mark keyboard focus at the pane edge without framing the document. */
 .visual-surface:has(.tiptap:focus-visible)::after {
   position: absolute;
@@ -456,10 +439,6 @@ defineExpose({
   pointer-events: none;
   background: var(--accent-strong);
   content: "";
-}
-
-.visual-content :deep(.tiptap > *) {
-  margin-block: 0 0.7em;
 }
 
 .visual-content :deep(:is(h1, h2, h3, h4, h5, h6)) {

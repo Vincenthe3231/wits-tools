@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./status.css";
 @import "./tool-cards.css";
+@import "./editor/writing-surface.css";
 
 :root {
   color-scheme: light dark;
@@ -129,12 +130,12 @@ dialog::backdrop {
 }
 
 /* Hide the native caret while the spring-driven overlay is visible. */
-.has-animated-caret :is(.cm-editor .cm-content, .visual-content .tiptap) {
+.has-animated-caret :is(.cm-editor .cm-content, .editor-writing-surface .tiptap) {
   caret-color: transparent;
 }
 
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  .has-animated-caret :is(.cm-editor .cm-content, .visual-content .tiptap) {
+  .has-animated-caret :is(.cm-editor .cm-content, .editor-writing-surface .tiptap) {
     caret-color: auto;
   }
 }

@@ -1,4 +1,4 @@
-/** Tracks slash commands from direct input and preserves surrounding Markdown content. */
+/** Shares slash-command tracking across editors and preserves surrounding Markdown content. */
 import { computed, ref, type ShallowRef } from "vue";
 import type { Editor } from "@tiptap/vue-3";
 import type { Transaction } from "@tiptap/pm/state";
@@ -11,18 +11,18 @@ import {
   type BlockAction,
 } from "../../utils/markdown-editor/visual-blocks";
 
-export function useSlashMenu(editor: ShallowRef<Editor | undefined>) {
-  const slash = ref<{ from: number; to: number; query: string }>();
+export function useSlashTrigger<T extends { label: string }>(actions: () => readonly T[]) {
+  const slash = ref<{ from: number; to: number; query: string; literal: boolean }>();
   const activeOption = ref(0);
   const choices = computed(() =>
-    blockActions.filter((item) =>
-      item.label.toLowerCase().includes(slash.value?.query.toLowerCase() ?? ""),
+    actions().filter((item) =>
+      item.label.toLowerCase().replace(/\s/g, "").includes(slash.value?.query.toLowerCase() ?? ""),
     ),
   );
 
-  // Start only from a direct text input event so paste, load, and undo cannot open the menu.
-  function start(from: number) {
-    slash.value = { from, to: from + 1, query: "" };
+  // A typed slash has a document range. The gutter button starts with an empty range.
+  function start(from: number, literal = true) {
+    slash.value = { from, to: from + Number(literal), query: "", literal };
     activeOption.value = 0;
   }
 
@@ -32,7 +32,7 @@ export function useSlashMenu(editor: ShallowRef<Editor | undefined>) {
     if (!range) {
       return;
     }
-    const mapped = transaction.mapping.mapResult(range.from, 1);
+    const mapped = transaction.mapping.mapResult(range.from, range.literal ? 1 : -1);
     const { $head, empty } = transaction.selection;
     const text = transaction.doc.textBetween(
       mapped.pos,
@@ -43,20 +43,32 @@ export function useSlashMenu(editor: ShallowRef<Editor | undefined>) {
     if (
       mapped.deleted ||
       !empty ||
-      $head.pos < mapped.pos + 1 ||
+      $head.pos < mapped.pos + Number(range.literal) ||
       mapped.pos < $head.start() ||
-      !text.startsWith("/") ||
+      (range.literal && !text.startsWith("/")) ||
       /[ \n]/.test(text)
     ) {
       dismiss();
       return;
     }
-    const query = text.slice(1);
+    const query = range.literal ? text.slice(1) : text;
     if (query !== range.query) {
       activeOption.value = 0;
     }
-    slash.value = { from: mapped.pos, to: $head.pos, query };
+    slash.value = { from: mapped.pos, to: $head.pos, query, literal: range.literal };
   }
+
+  // Keep the literal input when the user cancels or leaves the editor.
+  function dismiss() {
+    slash.value = undefined;
+  }
+
+  return { slash, activeOption, choices, start, update, dismiss };
+}
+
+export function useSlashMenu(editor: ShallowRef<Editor | undefined>) {
+  const trigger = useSlashTrigger(() => blockActions);
+  const { slash, dismiss } = trigger;
 
   // Replace an empty text block in place or insert at the nearest legal ancestor boundary.
   function run(item: BlockAction): string | undefined {
@@ -88,10 +100,5 @@ export function useSlashMenu(editor: ShallowRef<Editor | undefined>) {
     return "This block cannot be inserted here.";
   }
 
-  // Keep the literal input when the user cancels or leaves the editor.
-  function dismiss() {
-    slash.value = undefined;
-  }
-
-  return { slash, activeOption, choices, start, update, run, dismiss };
+  return { ...trigger, run };
 }

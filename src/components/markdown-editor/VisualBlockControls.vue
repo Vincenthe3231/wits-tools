@@ -1,7 +1,8 @@
 <!-- Presents accessible block commands and pointer drag controls for the Visual editor. -->
 <script setup lang="ts">
-import { computed, nextTick, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
 import type { Editor } from "@tiptap/vue-3";
+import type { Node as DocumentNode } from "@tiptap/pm/model";
 
 import {
   blockAtPoint,
@@ -14,11 +15,20 @@ import {
   blockActions,
   moveBlock,
   type Block,
+  type BlockValidator,
 } from "../../utils/markdown-editor/visual-blocks";
 
-const props = defineProps<{ editor: Editor; surface: HTMLElement; locked: boolean }>();
+const props = defineProps<{
+  editor: Editor;
+  surface: HTMLElement;
+  scrollPane: HTMLElement;
+  locked: boolean;
+  validate?: BlockValidator;
+  copyBlock?: (node: DocumentNode) => DocumentNode;
+}>();
 const emit = defineEmits<{ error: [message: string] }>();
-const hover = shallowRef<Block>();
+const titleId = useId();
+const hover = shallowRef<{ block: Block; document: DocumentNode }>();
 const picked = shallowRef<Block>();
 const menu = ref<HTMLDialogElement>();
 const handle = ref<HTMLButtonElement>();
@@ -33,17 +43,25 @@ let gesture:
 let scrollFrame = 0;
 
 // Anchor the handle to the hovered block or, for keyboard users, the current selection.
-const current = computed(() => hover.value ?? activeBlock(props.editor.state.selection.$head));
-const handlePosition = ref<{ left: number; top: number }>();
+const current = computed(() => {
+  const state = props.editor.state;
+  return hover.value?.document === state.doc ? hover.value.block : activeBlock(state.selection.$head);
+});
+const handleTop = ref<number>();
 const destinations = computed(() =>
   picked.value ? blockDestinations(props.editor, picked.value) : [],
 );
+watch(() => props.editor.state.selection, positionHandle, { flush: "post" });
+watch(() => props.locked, (locked) => {
+  if (locked) dismiss();
+  else positionHandle();
+});
 
 // Discard coordinates captured against a previous document after an edit or undo.
 watch(
   () => props.editor.state.doc,
-  () => {
-    hover.value = undefined;
+  (document) => {
+    if (hover.value?.document !== document) hover.value = undefined;
     picked.value = undefined;
     menu.value?.close();
     cancelDrag();
@@ -55,19 +73,15 @@ watch(
 function positionHandle() {
   const dom = current.value && props.editor.view.nodeDOM(current.value.pos);
   if (!(dom instanceof HTMLElement)) {
-    handlePosition.value = undefined;
+    handleTop.value = undefined;
     return;
   }
 
   const bounds = props.surface.getBoundingClientRect();
   const block = dom.getBoundingClientRect();
-  handlePosition.value =
+  handleTop.value =
     block.bottom > bounds.top && block.top < bounds.bottom
-      ? {
-          top: Math.max(0, block.top - bounds.top),
-          // Use the reserved gutter for every nesting depth so the handle clears list markers.
-          left: 8,
-        }
+      ? Math.max(0, block.top - bounds.top)
       : undefined;
 }
 
@@ -76,11 +90,11 @@ function hoverBlock(event: PointerEvent) {
     !gesture &&
     !menu.value?.open &&
     !props.locked &&
-    !handle.value?.contains(event.target as Node)
+    props.scrollPane.contains(event.target as Node)
   ) {
     const block = blockAtPoint(props.editor, event.clientX, event.clientY);
     if (block) {
-      hover.value = block;
+      hover.value = { block, document: props.editor.state.doc };
       positionHandle();
     }
   }
@@ -119,10 +133,10 @@ function perform(action: Parameters<typeof editBlock>[2] | -1 | 1, target?: numb
   menu.value?.close();
   const error =
     target !== undefined
-      ? moveBlock(props.editor, block, target)
+      ? moveBlock(props.editor, block, target, props.validate)
       : typeof action === "number"
-        ? moveAdjacent(props.editor, block, action)
-        : editBlock(props.editor, block, action);
+        ? moveAdjacent(props.editor, block, action, props.validate)
+        : editBlock(props.editor, block, action, props.validate, props.copyBlock);
   emit("error", error ?? "");
   if (error) {
     actionTrigger.value?.focus();
@@ -195,10 +209,10 @@ function drag(event: PointerEvent) {
       return;
     }
     const bounds = props.surface.getBoundingClientRect();
-    const scroll = props.surface.querySelector(".visual-scroll");
+    const scroll = props.scrollPane;
     const within = x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
     const speed = y < bounds.top + 32 ? -12 : y > bounds.bottom - 32 ? 12 : 0;
-    if (within && scroll && speed) {
+    if (within && speed) {
       scroll.scrollTop += speed;
       scrollFrame = requestAnimationFrame(tick);
     }
@@ -221,7 +235,7 @@ function finish(event: PointerEvent) {
   if (!dragging) {
     openMenu(block, handle.value);
   } else if (target !== undefined && document === props.editor.state.doc && !props.locked) {
-    emit("error", moveBlock(props.editor, block, target) ?? "");
+    emit("error", moveBlock(props.editor, block, target, props.validate) ?? "");
   }
 }
 
@@ -240,15 +254,17 @@ function cancelDrag() {
 function dismiss() {
   cancelDrag();
   hover.value = undefined;
-  handlePosition.value = undefined;
+  handleTop.value = undefined;
   menu.value?.close();
 }
 
 // Listen on the editor surface so no editable elements are added to the ProseMirror document.
 props.surface.addEventListener("pointermove", hoverBlock);
 props.surface.addEventListener("scroll", positionHandle, true);
+onMounted(positionHandle);
 onScopeDispose(() => {
   cancelDrag();
+  menu.value?.close();
   props.surface.removeEventListener("pointermove", hoverBlock);
   props.surface.removeEventListener("scroll", positionHandle, true);
 });
@@ -257,38 +273,43 @@ defineExpose({ openForSelection, dismiss });
 
 <template>
   <!-- Keep the handle and drop line outside the editable document. -->
-  <button
-    v-if="handlePosition && !locked"
-    ref="handle"
-    class="block-handle"
-    type="button"
-    aria-label="Block actions and drag handle"
-    :style="{ top: handlePosition.top + 'px', left: handlePosition.left + 'px' }"
-    @pointerdown="begin"
-    @pointermove="drag"
-    @pointerup="finish"
-    @pointercancel="cancelDrag"
-    @lostpointercapture="cancelDrag"
-    @keydown.esc.stop.prevent="cancelDrag"
-    @click="$event.detail === 0 && openMenu(current, handle)"
+  <div
+    v-if="handleTop !== undefined && !locked"
+    class="editor-block-gutter"
+    :style="{ top: handleTop + 'px' }"
   >
-    <svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true">
-      <circle
-        v-for="point in [
-          [4, 4],
-          [10, 4],
-          [4, 9],
-          [10, 9],
-          [4, 14],
-          [10, 14],
-        ]"
-        :key="point.join(',')"
-        :cx="point[0]"
-        :cy="point[1]"
-        r="1.4"
-      />
-    </svg>
-  </button>
+    <slot v-if="current" name="before-handle" :block="current" />
+    <button
+      ref="handle"
+      class="block-handle editor-gutter-button"
+      type="button"
+      aria-label="Block actions and drag handle"
+      @pointerdown="begin"
+      @pointermove="drag"
+      @pointerup="finish"
+      @pointercancel="cancelDrag"
+      @lostpointercapture="cancelDrag"
+      @keydown.esc.stop.prevent="cancelDrag"
+      @click="$event.detail === 0 && openMenu(current, handle)"
+    >
+      <svg width="14" height="18" viewBox="0 0 14 18" fill="currentColor" aria-hidden="true">
+        <circle
+          v-for="point in [
+            [4, 4],
+            [10, 4],
+            [4, 9],
+            [10, 9],
+            [4, 14],
+            [10, 14],
+          ]"
+          :key="point.join(',')"
+          :cx="point[0]"
+          :cy="point[1]"
+          r="1.4"
+        />
+      </svg>
+    </button>
+  </div>
   <span
     v-if="indicator"
     class="drop-line"
@@ -297,9 +318,9 @@ defineExpose({ openForSelection, dismiss });
   />
 
   <!-- Native dialog focus and Escape support also make Move To usable without dragging. -->
-  <dialog ref="menu" aria-labelledby="block-actions-title">
+  <dialog ref="menu" :aria-labelledby="titleId">
     <div v-if="picked" class="dialog-content">
-      <h2 id="block-actions-title">Block actions</h2>
+      <h2 :id="titleId">Block actions</h2>
       <div v-if="picking" ref="destinationList" class="block-action-list" tabindex="-1">
         <button
           v-for="item in destinations"
@@ -352,19 +373,12 @@ defineExpose({ openForSelection, dismiss });
 
 <style scoped>
 /* Keep the gutter handle compact and the insertion line visually separate from text. */
-.block-handle,
 .drop-line {
   position: absolute;
   z-index: 3;
 }
 
 .block-handle {
-  display: grid;
-  width: 24px;
-  min-height: 28px;
-  padding: 0;
-  place-items: center;
-  color: var(--accent-strong);
   touch-action: none;
   cursor: grab;
 }

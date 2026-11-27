@@ -30,6 +30,7 @@ pub fn run() {
         markdown_editor::commands::editor_restore,
         markdown_editor::commands::editor_update_recovery,
         visual_editor::visual_pick_file,
+        visual_editor::visual_export_board_png,
         visual_editor::editor_created_times,
         visual_editor::visual_open,
         visual_editor::visual_save,
