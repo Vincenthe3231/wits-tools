@@ -19,9 +19,9 @@ const model = defineModel<T>();
       v-bind="$attrs"
     >
       <SelectValue v-if="!compact" :placeholder="placeholder" />
-      <!-- Give Reka a concrete icon child so its default triangle is never inserted. -->
+      <!-- Rotate the custom chevron with the same timing as the trigger sweep. -->
       <SelectIcon as-child>
-        <span class="app-dropdown-chevron" />
+        <span class="app-dropdown-chevron motion-safe:transition-transform motion-safe:duration-(--motion-sweep) motion-safe:ease-sweep" />
       </SelectIcon>
     </SelectTrigger>
 

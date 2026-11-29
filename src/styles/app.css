@@ -3,6 +3,16 @@
 @import "./tool-cards.css";
 @import "./editor/writing-surface.css";
 
+/* Share control motion between Tailwind utilities and component styles. */
+@theme static {
+  --motion-sweep: 480ms;
+  --ease-sweep: cubic-bezier(0.23, 1, 0.32, 1);
+  --spacing-select-travel: 12px;
+  --motion-switch-slide: 350ms;
+  --ease-switch-slide: cubic-bezier(0.42, 1.67, 0.21, 0.9);
+  --scale-switch-press: 1.2;
+}
+
 :root {
   color-scheme: light dark;
   --surface-editor: #fefaf3;

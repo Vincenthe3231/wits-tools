@@ -142,12 +142,12 @@
 }
 
 .workspace-link:hover,
-.workspace-link.router-link-exact-active {
+.workspace-link[aria-current] {
   background: var(--surface-selected);
   color: var(--text-primary);
 }
 
-.workspace-link.router-link-exact-active {
+.workspace-link[aria-current] {
   border-inline-start-color: var(--accent-strong);
   font-weight: 650;
 }
@@ -380,7 +380,7 @@
 }
 
 @media (forced-colors: active) {
-  .workspace-link.router-link-exact-active,
+  .workspace-link[aria-current],
   .dashboard-primary,
   .dashboard-tool,
   .workspace-search {

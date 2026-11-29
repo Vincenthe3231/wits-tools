@@ -1,6 +1,6 @@
 <!-- Hosts the crawler and media views inside the existing dashboard shell. -->
 <script setup lang="ts">
-import { TabsContent, TabsList, TabsRoot, TabsTrigger } from "reka-ui";
+import { TabsContent, TabsIndicator, TabsList, TabsRoot, TabsTrigger } from "reka-ui";
 import { ref } from "vue";
 
 import { useActiveToolCard } from "../../composables/use-active-tool-card";
@@ -27,10 +27,11 @@ const { native, refreshError } = workspace;
       :unmount-on-hide="false"
       @update:model-value="clearActiveCard"
     >
-      <!-- Reuse keyboard navigation and accessible selection from the shared primitives. -->
+      <!-- Keep both views keyboard accessible and let one indicator follow the selected tab. -->
       <TabsList class="crawler-tabs" aria-label="Crawler views">
         <TabsTrigger value="crawl">Crawl</TabsTrigger>
         <TabsTrigger value="media">Media Downloads</TabsTrigger>
+        <TabsIndicator class="crawler-tabs-thumb" aria-hidden="true" />
       </TabsList>
 
       <p v-if="!native" class="crawler-notice">

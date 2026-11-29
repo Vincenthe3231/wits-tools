@@ -17,16 +17,62 @@
 }
 
 .crawler-tabs {
+  position: relative;
+  isolation: isolate;
   display: flex;
   gap: 0.25rem;
   margin-block-end: 1rem;
   border-bottom: 1px solid var(--text-muted);
 }
 
-.crawler-tabs [data-state="active"] {
-  border-bottom: 2px solid var(--accent-strong);
-  background: var(--surface-selected);
+/* Reka supplies the selected tab's dimensions so the thumb fits either label. */
+.crawler-tabs-thumb {
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  left: 0;
+  width: var(--reka-tabs-indicator-size);
+  height: var(--reka-tabs-indicator-thickness);
+  border-radius: 0.75rem;
+  background-color: var(--surface-selected);
+  box-shadow: inset 0 -2px var(--accent-strong);
+  translate: var(--reka-tabs-indicator-position) 0;
+  transform-origin: right;
+  pointer-events: none;
+}
+
+.crawler-tabs > [role="tab"][aria-selected="true"] {
+  background-color: transparent;
   color: var(--text-primary);
+}
+
+/* Stretch inward from the selected end, then ease to the other tab on selection. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .crawler-tabs-thumb {
+    transition: translate var(--motion-switch-slide) var(--ease-switch-slide),
+      width var(--motion-switch-slide) var(--ease-switch-slide),
+      scale var(--motion-switch-slide) var(--ease-switch-slide),
+      transform-origin var(--motion-switch-slide) var(--ease-switch-slide);
+  }
+
+  .crawler-tabs:has(> [aria-selected="true"]:first-child) .crawler-tabs-thumb {
+    transform-origin: left;
+  }
+
+  .crawler-tabs:has(> [role="tab"]:active) .crawler-tabs-thumb {
+    scale: var(--scale-switch-press) 1;
+  }
+}
+
+/* Draw selection directly on the tab when the system controls the palette. */
+@media (forced-colors: active) {
+  .crawler-tabs-thumb {
+    display: none;
+  }
+
+  .crawler-tabs > [aria-selected="true"] {
+    border-color: Highlight;
+  }
 }
 
 .crawler-tab-content {

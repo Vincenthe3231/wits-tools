@@ -64,7 +64,11 @@ When the numeric entry permits values above the slider range, keep the exact val
 
 ## Typography and motion
 
-- Dropdowns move 6 px from their trigger toward the side where they open. They enter over the existing 120 ms menu duration after a 25 ms delay. Select popups exit over 85 ms. Reduced motion disables the travel and delay.
+- Select popups fade and move 12 px (`--spacing-select-travel`) from their trigger toward the side where they open. The reveal, trigger and option accent sweeps, and 180° chevron rotation use `--motion-sweep` (480 ms) and `--ease-sweep` (`cubic-bezier(0.23, 1, 0.32, 1)`). Select popups exit over 85 ms so focus can return promptly. Reduced motion applies the open and highlighted states immediately.
+- Other dropdowns move 6 px and enter over the existing 120 ms menu duration after a 25 ms delay. Reduced motion disables the travel and delay.
+
+- Workspace and Editor sidebar entries use `--motion-sweep` and `--ease-sweep` for their selection and hover backgrounds.
+- The Crawler view switch slides one selection indicator between Crawl and Media Downloads and resizes it to the active label. It uses WitsFlow's 350 ms `--motion-switch-slide`, `--ease-switch-slide`, and 1.2× `--scale-switch-press`. Reduced motion moves directly to the selected view.
 
 - Shared navigation motion lives in `src/styles/navigation-motion.css`. Pages slide 24 px over 180 ms and in-tool panels slide 14 px over 140 ms. Dashboard and Source enter from the left. Markdown Editor and Visual enter from the right. The sidebar slides and fades over 160 ms on entry and 100 ms on exit. Menus and dialogs enter over 120 ms. Reduced motion disables these effects.
 
