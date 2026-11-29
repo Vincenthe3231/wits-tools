@@ -26,9 +26,8 @@ const artworkStyle = [
   "font-family", "font-size", "font-weight", "text-anchor", "paint-order",
 ];
 
-// SVG image documents do not inherit app CSS. Copy the artwork's resolved theme values.
-export async function renderBoardPng(svg: SVGSVGElement, bounds: Frame, size: BoardPngSize) {
-  await document.fonts?.ready;
+// Standalone SVGs and print snapshots need the artwork's resolved theme values.
+export function copyBoardArtwork(svg: SVGSVGElement) {
   const copy = svg.cloneNode(true) as SVGSVGElement;
   const source = [svg, ...svg.querySelectorAll<SVGElement>("*")];
   const target = [copy, ...copy.querySelectorAll<SVGElement>("*")];
@@ -40,6 +39,12 @@ export async function renderBoardPng(svg: SVGSVGElement, bounds: Frame, size: Bo
     }
   }
   copy.querySelectorAll(".board-link-hit").forEach((element) => element.remove());
+  return copy;
+}
+
+export async function renderBoardPng(svg: SVGSVGElement, bounds: Frame, size: BoardPngSize) {
+  await document.fonts?.ready;
+  const copy = copyBoardArtwork(svg);
   copy.setAttribute("viewBox", boardViewBox(bounds));
   copy.setAttribute("width", String(size.width));
   copy.setAttribute("height", String(size.height));

@@ -2,17 +2,20 @@
 import { computed, nextTick, ref, shallowRef } from "vue";
 
 import {
-  boardBounds, boardDescendants, boardLink, boardNode, boardScene, removeBoardObjects, validBoardObjects,
+  boardBounds, boardDescendants, boardId, boardLink, boardNode, boardScene, moveTopicSibling, placeTopicBeside, removeBoardObjects, validBoardObjects,
   type BoardFill, type BoardObject, type BoardShape, type Frame, type PlacedNode, type Point,
 } from "../../utils/visual-editor/board";
+import type { BoardPort } from "../../utils/visual-editor/board-route";
 
-export type BoardHistory = { past: BoardObject[][]; future: BoardObject[][] };
+type HistoryEntry = { objects: BoardObject[]; selection: string[] };
+export type BoardHistory = { past: HistoryEntry[]; future: HistoryEntry[] };
 
 type Gesture = {
   pointer: number;
   start: Point;
   view: Frame;
   pan: boolean;
+  areaStart?: Point;
   source?: PlacedNode;
   selected: string[];
   moved: boolean;
@@ -33,18 +36,24 @@ export function useBoardCanvas(
   const preview = shallowRef<BoardObject[]>();
   const guides = shallowRef<{ x?: number; y?: number }>({});
   const dragging = ref(false);
+  const marquee = shallowRef<Frame>();
   let gesture: Gesture | undefined;
   const scene = computed(() => boardScene(preview.value ?? objects()));
   const selectedObject = computed(() => objects().find((object) => object.id === selected.value[0]));
   const canUndo = computed(() => (version.value, history.past.length > 0));
   const canRedo = computed(() => (version.value, history.future.length > 0));
 
-  // Commit whole Board changes one at a time, so a drag or reparent is one undo step.
+  // Preserve selection with each board snapshot. Skip gestures that leave the same persisted data.
+  function snapshot(): HistoryEntry {
+    return { objects: objects(), selection: [...selected.value] };
+  }
+
   function commit(next: BoardObject[]) {
     const previous = objects();
     if (!validBoardObjects(next) ||
-        (next.length === previous.length && next.every((entry, index) => entry === previous[index]))) return false;
-    history.past.push(previous);
+        (next.length === previous.length && next.every((entry, index) =>
+          entry === previous[index] || JSON.stringify(entry) === JSON.stringify(previous[index])))) return false;
+    history.past.push(snapshot());
     if (history.past.length > 80) history.past.shift();
     history.future.length = 0;
     version.value += 1;
@@ -57,9 +66,9 @@ export function useBoardCanvas(
     const to = redo ? history.past : history.future;
     const entry = from.pop();
     if (!entry) return;
-    to.push(objects());
-    update(entry);
-    selected.value = selected.value.filter((id) => entry.some((object) => object.id === id));
+    to.push(snapshot());
+    update(entry.objects);
+    selected.value = entry.selection.filter((id) => entry.objects.some((object) => object.id === id));
     version.value += 1;
   }
 
@@ -108,26 +117,28 @@ export function useBoardCanvas(
 
   // Pointer capture keeps a drag intact when it crosses a shape or the canvas edge.
   function pointerDown(event: PointerEvent) {
-    if (event.button !== 0 && event.button !== 1) return;
+    if (event.button < 0 || event.button > 2) return;
     event.preventDefault();
     svg.value?.focus();
     const id = targetObject(event.target);
     const source = scene.value.nodes.find((node) => node.id === id);
-    const pan = event.button === 1 || mode.value === "pan" || space.value;
+    const pan = event.button !== 0 || mode.value === "pan" || space.value;
     if (!pan && mode.value === "connect") {
       if (source) chooseEndpoint(source.id);
       return;
     }
     if (!pan) {
-      if (!id) selected.value = [];
-      else if (event.shiftKey) {
+      if (!id) {
+        if (!event.shiftKey) selected.value = [];
+      } else if (event.shiftKey) {
         selected.value = selected.value.includes(id)
           ? selected.value.filter((item) => item !== id) : [...selected.value, id];
       } else if (!selected.value.includes(id)) selected.value = [id];
     }
-    if (!pan && (!source || event.shiftKey)) return;
+    if (!pan && id && (!source || event.shiftKey)) return;
     gesture = { pointer: event.pointerId, start: { x: event.clientX, y: event.clientY }, view: viewport.value,
-      pan, source, selected: [...selected.value], moved: false };
+      pan, source, areaStart: !id && !pan ? world({ x: event.clientX, y: event.clientY }) : undefined,
+      selected: [...selected.value], moved: false };
     svg.value?.setPointerCapture(event.pointerId);
   }
 
@@ -142,8 +153,8 @@ export function useBoardCanvas(
   }
 
   // Share link creation between keyboard selection and a pointer dropped on a shape.
-  function connect(from: string, to: string) {
-    const link = boardLink(from, to);
+  function connect(from: string, to: string, fromPort?: BoardPort, toPort?: BoardPort) {
+    const link = { ...boardLink(from, to), fromPort, toPort };
     if (commit([...objects(), link])) selected.value = [link.id];
   }
 
@@ -162,20 +173,40 @@ export function useBoardCanvas(
       viewport.value = { ...view, x: view.x - dx, y: view.y - dy };
       return;
     }
+    // Select every visible node touched by the marquee, in any drag direction.
+    if (gesture.areaStart) {
+      const a = gesture.areaStart;
+      const b = world({ x: event.clientX, y: event.clientY });
+      const x = Math.min(a.x, b.x);
+      const y = Math.min(a.y, b.y);
+      const right = Math.max(a.x, b.x);
+      const bottom = Math.max(a.y, b.y);
+      marquee.value = { x, y, width: right - x, height: bottom - y };
+      const touched = scene.value.nodes.filter((node) => node.x + node.width / 2 >= x &&
+        node.x - node.width / 2 <= right && node.y + node.height / 2 >= y && node.y - node.height / 2 <= bottom);
+      selected.value = [...new Set([...gesture.selected, ...touched.map((node) => node.id)])];
+      return;
+    }
     if (!source) return;
     const moving = boardDescendants(objects(), gesture.selected);
-    const resting = boardScene(objects()).nodes.filter((node) => !moving.has(node.id));
+    const original = boardScene(objects()).nodes;
+    const resting = original.filter((node) => !moving.has(node.id));
     const threshold = 7 * ratio;
     const x = resting.find((node) => Math.abs(node.x - source.x - dx) < threshold)?.x;
     const y = resting.find((node) => Math.abs(node.y - source.y - dy) < threshold)?.y;
     guides.value = { x, y };
     if (x !== undefined) dx = x - source.x;
     if (y !== undefined) dy = y - source.y;
+    const placed = new Map(original.map((node) => [node.id, node]));
     preview.value = objects().map((object) => {
-      if (object.kind === "link" || !gesture?.selected.includes(object.id)) return object;
+      if (object.kind === "link") return object.bends && moving.has(object.from) && moving.has(object.to)
+        ? { ...object, bends: object.bends.map((bend) => ({ x: bend.x + dx, y: bend.y + dy })) } : object;
+      if (!gesture?.selected.includes(object.id)) return object;
       if (object.parentId) {
-        return object.id === source.id && gesture.selected.length === 1
-          ? { ...object, parentId: undefined, x: source.x + dx, y: source.y + dy } : object;
+        // A selected ancestor carries its full branch. A separately selected branch can move independently.
+        if (moving.has(object.parentId)) return object;
+        const node = placed.get(object.id);
+        return node ? { ...object, parentId: undefined, x: node.x + dx, y: node.y + dy } : object;
       }
       return { ...object, x: object.x + dx, y: object.y + dy };
     });
@@ -183,13 +214,17 @@ export function useBoardCanvas(
 
   function finishPointer(event: PointerEvent, cancel = false) {
     if (!gesture || gesture.pointer !== event.pointerId) return;
-    const { source, selected: moving, moved, pan, view } = gesture;
+    const { source, selected: moving, moved, pan, view, areaStart } = gesture;
     const final = preview.value;
     gesture = undefined;
     guides.value = {};
     preview.value = undefined;
     dragging.value = false;
+    marquee.value = undefined;
+    if (cancel && areaStart) selected.value = moving;
     if (cancel && pan) viewport.value = view;
+    // Restore the keyboard target when the selection drag ends over an overlay or outside the SVG.
+    if (!cancel && areaStart && moved) svg.value?.focus({ preventScroll: true });
     if (cancel || !moved || !final) return;
     if (source?.kind === "topic" && moving.length === 1) {
       const excluded = boardDescendants(objects(), [source.id]);
@@ -198,7 +233,12 @@ export function useBoardCanvas(
         !excluded.has(node.id) && Math.abs(node.x - point.x) < node.width / 2 &&
         Math.abs(node.y - point.y) < node.height / 2);
       if (target) {
-        reparent(source.id, target.id);
+        // Use a sibling's upper and lower edges for order changes, with its center reserved for reparenting.
+        const offset = point.y - target.y;
+        const ordered = Math.abs(offset) >= target.height / 4
+          ? placeTopicBeside(objects(), source.id, target.id, offset > 0) : undefined;
+        if (ordered) commit(ordered);
+        else reparent(source.id, target.id);
         return;
       }
     }
@@ -207,26 +247,31 @@ export function useBoardCanvas(
 
   function cancelGesture() {
     if (!gesture) return false;
-    const { pointer, pan, view } = gesture;
+    const { pointer, pan, view, areaStart, selected: previous } = gesture;
     gesture = undefined;
     if (svg.value?.hasPointerCapture(pointer)) svg.value.releasePointerCapture(pointer);
     if (pan) viewport.value = view;
+    if (areaStart) selected.value = previous;
+    marquee.value = undefined;
     preview.value = undefined;
     guides.value = {};
     dragging.value = false;
     return true;
   }
 
-  // Honor the clicked point for placement tools and an atomic connector for quick add.
-  function add(kind: BoardShape, parent?: string, location?: Point, source?: string) {
+  // Honor the clicked point for placement tools and the insertion order for branches.
+  function add(kind: BoardShape, parent?: string, location?: Point, sibling?: string, before = false) {
     const frame = viewport.value;
     const offset = (objects().length % 7) * 23;
     const point = location ?? { x: frame.x + frame.width / 2 + offset, y: frame.y + frame.height / 2 + offset };
     const child = boardNode(kind, point, parent ? "New topic" : undefined);
-    const next = [...objects().map((object) => object.kind === "topic" && object.id === parent
-      ? { ...object, collapsed: false } : object), { ...child, parentId: parent }];
-    const entries = source ? [...next, boardLink(source, child.id)] : next;
-    if (commit(entries)) {
+    const next = objects().map((object) => object.kind === "topic" && object.id === parent
+      ? { ...object, collapsed: false } : object);
+    // Add siblings next to the selection, leaving unrelated branches in their original order.
+    const anchor = sibling ? next.findIndex((object) => object.id === sibling) :
+      before ? next.findIndex((object) => object.kind === "topic" && object.parentId === parent) : -1;
+    next.splice(anchor < 0 ? next.length : anchor + Number(!before), 0, { ...child, parentId: parent });
+    if (commit(next)) {
       selected.value = [child.id];
       if (parent) void nextTick(() => reveal(child.id));
       pickMode("select");
@@ -246,21 +291,55 @@ export function useBoardCanvas(
     }
   }
 
+  // Copy just the node, keeping its content, style, dimensions, and existing hierarchy level.
+  function duplicateNode(node: PlacedNode, location: Point, before: boolean) {
+    const entries = objects();
+    const index = entries.findIndex((entry) => entry.id === node.id);
+    const original = entries[index];
+    if (!original || original.kind === "link") return;
+    const copy = { ...original, ...location, id: boardId(), collapsed: undefined };
+    const next = entries.slice();
+    next.splice(index + Number(!before), 0, copy);
+    if (commit(next)) {
+      selected.value = [copy.id];
+      void nextTick(() => reveal(copy.id));
+    }
+  }
+
   // Insert a topic above the selection in one history entry and preserve the whole subtree.
   function addParent(id: string) {
     const node = scene.value.nodes.find((entry) => entry.id === id && entry.kind === "topic");
     if (!node) return undefined;
     const parent = { ...boardNode("topic", { x: node.x, y: node.y }, "New topic"), parentId: node.parentId };
-    const next = objects().map((entry) => entry.id === id ? { ...entry, parentId: parent.id } : entry);
-    if (!commit([...next, parent])) return undefined;
+    const next = objects().flatMap((entry) => entry.id === id ? [parent, { ...entry, parentId: parent.id }] : [entry]);
+    if (!commit(next)) return undefined;
     selected.value = [parent.id];
     void nextTick(() => reveal(parent.id));
     return parent.id;
   }
 
+  // Reorder an entire branch at its current level and record one undo step.
+  function reorder(id: string, direction: -1 | 1) {
+    const next = moveTopicSibling(objects(), id, direction);
+    if (next && commit(next)) void nextTick(() => reveal(id));
+  }
+
+  // Live geometry previews share the renderer. Release records exactly one history entry.
+  function previewObject(object?: BoardObject) {
+    preview.value = object ? objects().map((entry) => entry.id === object.id ? object : entry) : undefined;
+  }
+
+  function updateObject(object: BoardObject) {
+    previewObject();
+    if (objects().some((entry) => entry.id === object.id)) {
+      commit(objects().map((entry) => entry.id === object.id ? object : entry));
+    }
+  }
+
   function reparent(id: string, parent?: string) {
     const node = scene.value.nodes.find((object) => object.id === id);
-    if (!node || node.kind !== "topic" || parent === node.parentId) return;
+    if (!node || node.kind !== "topic" || parent === node.parentId ||
+        (parent && boardDescendants(objects(), [id]).has(parent))) return;
     const next = objects().map((object) => {
       if (object.kind !== "topic") return object;
       if (object.id === id) return { ...object, parentId: parent, x: node.x, y: node.y };
@@ -312,8 +391,9 @@ export function useBoardCanvas(
   }
 
   return {
-    svg, viewport, selected, selectedObject, mode, connection, space, scene, dragging, guides,
+    svg, viewport, selected, selectedObject, mode, connection, space, scene, dragging, guides, marquee,
     canUndo, canRedo, fit, zoom, world, pickMode, pointerDown, movePointer, finishPointer, cancelGesture,
-    add, addParent, connect, reparent, changeText, fill, collapse, remove, select, undo, nudge, targetObject,
+    add, addParent, connect, reorder, reparent, changeText, fill, collapse, remove, select, undo, nudge, targetObject,
+    previewObject, updateObject, duplicateNode, insertObjects: (entries: BoardObject[]) => commit([...objects(), ...entries]),
   };
 }

@@ -153,11 +153,21 @@ Type **/** to search for a block, or click the **+** beside an active blank line
 
 In Visual Editor, use **/** or the gutter **+** and select **Board**, **Mind map**, or **Flowchart**. Each opens the same canvas and can hold sticky notes, text, mind maps, shapes, and connectors. **Back to document** returns to the inline preview. Board undo and redo apply within the canvas.
 
-Choose a canvas tool, then click where you want to place the object. Double-click an object or press **F2** to edit its text in place. **Enter** accepts the edit, **Shift+Enter** adds a line, and **Esc** cancels. With a topic selected, press **Tab** to add a child, **Enter** to add a sibling, or **Shift+Tab** to insert a parent. The **+** beside a topic adds a child. Click the **+** beside a flowchart shape to add a connected step, or drag it to connect two existing shapes.
+Choose a canvas tool, then click where you want to place the object. Double-click an object or press **F2** to edit its text in place. **Enter** accepts the edit, **Shift+Enter** adds a line, and **Esc** cancels. Click a node arrow to duplicate the selected node, or drag the arrow onto another node to create a connector. Hover over a topic arrow to choose **Add child topic** or **Add sibling topic**. With a topic selected, **Tab** adds a child, **Enter** adds a sibling, and **Shift+Tab** inserts a parent.
 
 Use the **Objects** menu to select by keyboard. Arrow keys move freeform shapes and top-level mind maps. Choose **Connect**, then select the start and destination shapes. Use **Fit** to see the full diagram.
 
+Use **Branch** to change a mind map's direction, reorder a branch, or move it under another topic. Click the selected branch's chevron to collapse or expand its descendants. In a flowchart, drag a shape's outline to resize it, or use **Ctrl+Shift+Arrow** with the shape selected and the canvas focused. Drag a selected connector's endpoints onto other shapes, or use **Route** to choose endpoints, add bends, and restore automatic routing.
+
+Right-drag anywhere on the canvas to pan. Hold **Ctrl** and scroll up or down to zoom around the pointer. Drag from an empty area to select the nodes touched by the selection rectangle, then drag a selected node to move the group.
+
+Drop a connector anywhere on the target node to use its nearest connection point, or bring it near one of the four side midpoints to snap to that point. The connection points stay with their nodes when the nodes move or resize. Use the Board toolbar, **Ctrl+Z**, **Ctrl+Y**, or **Ctrl+Shift+Z** to undo and redo canvas edits.
+
+Open **Templates** in the Board toolbar to preview and insert an editable mind map or flowchart. Inserting a template is one undo step.
+
 In the canvas header, choose **Export PNG** and a pixel size. The high-resolution option uses up to four times the base pixel density and exports the entire Board.
+
+Use **Print / PDF** from the Visual document toolbar and choose a PDF destination in the print dialog. The print layout includes folded heading sections and uses vector Board artwork.
 
 ## Crawler and Media Downloads
 

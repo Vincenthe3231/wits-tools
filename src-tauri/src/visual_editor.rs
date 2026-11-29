@@ -335,7 +335,13 @@ mod tests {
             content: json!({"type":"doc","content":[
                 {"type":"paragraph","content":[{"type":"text","text":"Release plan"}]},
                 {"type":"documentImage","attrs":{"src":"data:image/png;base64,aW1hZ2U=","alt":"Local image"}},
-                {"type":"board","attrs":{"id":"release","objects":[]}}
+                {"type":"board","attrs":{"id":"release","objects":[
+                    {"id":"map","kind":"topic","text":"Plan","fill":"sage","x":0,"y":0,"layout":"balanced"},
+                    {"id":"branch","kind":"topic","text":"Review","fill":"paper","x":0,"y":0,"parentId":"map"},
+                    {"id":"start","kind":"start","text":"Start","fill":"paper","x":300,"y":0},
+                    {"id":"step","kind":"process","text":"Ship","fill":"mist","x":600,"y":0,"width":192,"height":84},
+                    {"id":"route","kind":"link","from":"start","to":"step","text":"Approved","bends":[{"x":420,"y":60}]}
+                ]}}
             ]}),
         }
     }

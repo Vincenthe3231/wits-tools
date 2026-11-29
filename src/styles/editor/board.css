@@ -231,6 +231,29 @@
   font-weight: 650;
 }
 
+/* Distinguish depth while keeping explicit fill choices and theme colors available. */
+.board-piece[data-topic-role="root"] .board-piece-outline {
+  stroke-width: 2.5;
+}
+
+.board-piece[data-topic-role="root"] .board-piece-label {
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.board-piece[data-topic-role="leaf"]:not(.board-piece-selected) .board-piece-outline {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+}
+
+.board-piece[data-topic-role="leaf"] .board-piece-label {
+  font-weight: 500;
+}
+
+.board-piece[data-topic-role="root"].board-piece-selected .board-piece-outline {
+  stroke-width: 3.5;
+}
+
 .board-link,
 .board-link-hit {
   fill: none;
@@ -255,6 +278,59 @@
 
 .board-branch {
   stroke: var(--text-muted);
+}
+
+/* Keep geometry handles usable at any canvas zoom. */
+.board-node-handle {
+  position: absolute;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  touch-action: none;
+  transform: translate(-50%, -50%);
+  color: var(--accent-strong);
+  cursor: grab;
+}
+
+.board-node-handle::after {
+  display: block;
+  width: 10px;
+  height: 10px;
+  margin: auto;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: var(--surface-editor);
+  content: "";
+}
+
+.board-surface .board-resize-edge {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  cursor: var(--board-resize-cursor);
+}
+
+/* Draw the selection area over the artwork without intercepting the pointer. */
+.board-marquee {
+  fill: color-mix(in srgb, var(--accent-strong) 13%, transparent);
+  stroke: var(--accent-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.board-branch-toggle {
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--surface-editor);
+  cursor: pointer;
+}
+
+.board-branch-toggle::after {
+  display: none;
 }
 
 .board-arrowhead {
@@ -319,6 +395,12 @@
   background: var(--surface-editor);
 }
 
+/* A strong selection color stays distinguishable on both paper and sage shapes. */
+.board-inline-label::selection {
+  background: var(--accent-strong);
+  color: var(--text-on-accent);
+}
+
 .board-quick-add {
   position: absolute;
   z-index: 1;
@@ -327,14 +409,88 @@
   height: 24px;
   padding: 0;
   place-items: center;
-  border: 1px solid var(--accent-strong);
+  border: 0;
   border-radius: 50%;
-  background: var(--surface-editor);
+  background: transparent;
   color: var(--accent-strong);
-  font-size: 1rem;
-  line-height: 1;
-  transform: translate(2px, -50%);
+  transform: translate(-50%, -50%);
   touch-action: none;
+}
+
+.board-quick-add svg {
+  width: 16px;
+  height: 16px;
+  transform: rotate(var(--port-angle));
+}
+
+.board-quick-add:hover svg {
+  stroke-width: 2.5;
+}
+
+.board-quick-add:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 1px;
+}
+
+/* Keep a continuous hit area between the unframed arrow and its two choices. */
+.board-branch-port {
+  position: absolute;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+}
+
+.board-branch-port-open {
+  z-index: 5;
+}
+
+.board-branch-port > .board-quick-add {
+  position: relative;
+  transform: none;
+}
+
+.board-branch-choices {
+  position: absolute;
+  top: 50%;
+  right: var(--branch-menu-right);
+  left: var(--branch-menu-left);
+  width: max-content;
+  padding-inline: 4px;
+  transform: translateY(-50%);
+}
+
+.board-branch-choices > div {
+  display: grid;
+  padding: 4px;
+  border: 1px solid var(--surface-selected);
+  border-radius: 0.6rem;
+  background: var(--surface-editor);
+  color: var(--text-primary);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+
+.board-branch-choices button {
+  padding: 5px 9px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  text-align: start;
+}
+
+.board-branch-choices button:hover,
+.board-branch-choices button:focus-visible {
+  background: var(--surface-selected);
+}
+
+/* Keep hover and keyboard descriptions readable in either theme. */
+.board-port-tooltip {
+  z-index: 80;
+  padding: 0.32rem 0.55rem;
+  border-radius: 0.4rem;
+  background: var(--accent-strong);
+  color: var(--text-on-accent);
+  font-size: 0.75rem;
+  pointer-events: none;
 }
 
 .board-connector-draft {
@@ -343,6 +499,22 @@
   stroke-width: 2;
   stroke-dasharray: 5 4;
   vector-effect: non-scaling-stroke;
+}
+
+/* Indicate the four target pins and emphasize the one the connector will use. */
+.board-connector-ports {
+  pointer-events: none;
+  fill: var(--surface-editor);
+  stroke: var(--accent-strong);
+}
+
+.board-connector-ports circle {
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.board-connector-ports .board-connector-port-active {
+  fill: var(--accent-strong);
 }
 
 .board-zoom {
@@ -368,4 +540,113 @@
   position: absolute;
   visibility: hidden;
   pointer-events: none;
+}
+
+/* Preview the actual diagrams on a quiet surface with a scrollable, responsive catalog. */
+.board-blank-actions {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+}
+
+.board-tools .board-templates-button {
+  width: auto;
+  min-width: 2rem;
+  padding-inline: 0.35rem;
+  font-size: 0.71rem;
+}
+
+.board-template-overlay {
+  position: fixed;
+  z-index: 70;
+  inset: 0;
+  background: rgb(12 23 18 / 0.48);
+}
+
+.board-template-dialog {
+  position: fixed;
+  z-index: 71;
+  inset: 50% auto auto 50%;
+  display: grid;
+  width: min(48rem, calc(100vw - 2rem));
+  max-height: min(42rem, calc(100dvh - 2rem));
+  gap: 1rem;
+  overflow: auto;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--surface-selected);
+  border-radius: 1rem;
+  background: var(--surface-editor);
+  color: var(--text-primary);
+  box-shadow: 0 1.25rem 5rem rgb(0 0 0 / 0.22);
+}
+
+.board-template-header,
+.board-template-footer,
+.board-template-filters,
+.board-template-filters [role="group"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.board-template-header {
+  justify-content: space-between;
+}
+
+.board-template-header h2 {
+  font-size: 1.4rem;
+  font-weight: 650;
+}
+
+.board-template-header p {
+  color: var(--text-muted);
+}
+
+.board-template-dialog button,
+.board-template-dialog input {
+  min-height: 2.5rem;
+  padding-inline: 0.7rem;
+  border: 1px solid var(--surface-selected);
+  border-radius: 0.6rem;
+}
+
+.board-template-dialog button:hover,
+.board-template-dialog button[aria-pressed="true"] {
+  background: var(--surface-selected);
+}
+
+.board-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.7rem;
+}
+
+.board-template-card {
+  display: grid;
+  gap: 0.45rem;
+  padding-block: 0.55rem;
+  text-align: start;
+}
+
+.board-template-card svg,
+.board-template-detail {
+  width: 100%;
+  height: 8rem;
+  border-radius: 0.35rem;
+  background: var(--surface-toolbar);
+}
+
+.board-template-detail {
+  height: min(24rem, 45dvh);
+}
+
+.board-template-footer {
+  justify-content: space-between;
+}
+
+.board-template-dialog .board-template-use {
+  background: var(--accent-strong);
+  color: var(--text-on-accent);
 }

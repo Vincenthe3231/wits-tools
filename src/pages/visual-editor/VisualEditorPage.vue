@@ -25,6 +25,7 @@ import EditorCaret from "../../components/markdown-editor/EditorCaret.vue";
 import VisualBlockControls from "../../components/markdown-editor/VisualBlockControls.vue";
 import { activeBlock, type Block } from "../../utils/markdown-editor/visual-blocks";
 import { editBlock } from "../../utils/markdown-editor/editor-block-actions";
+import { printVisualDocument } from "../../utils/visual-editor/visual-print";
 
 const props = defineProps<{ active: boolean; decide: (name: string) => Promise<VisualCloseChoice> }>();
 const emit = defineEmits<{ file: [path: string, excerpt: string]; missing: [path: string] }>();
@@ -32,6 +33,7 @@ const editor = shallowRef<Editor>();
 const imagePicker = ref<HTMLInputElement>();
 const imageBusy = ref(false);
 const picking = ref(false);
+const printing = ref(false);
 const linkDialog = ref<HTMLDialogElement>();
 const linkTarget = ref("");
 const linkError = ref("");
@@ -51,8 +53,23 @@ const session = useVisualSession(
   (path) => emit("missing", path),
 );
 const { pendingDraft, dirty, busy, name, externalChange, recoveryError, native } = session;
-const working = computed(() => busy.value || imageBusy.value || picking.value || Boolean(canvasComponent.value?.exporting));
+const working = computed(() => busy.value || imageBusy.value || picking.value || printing.value || Boolean(canvasComponent.value?.exporting));
 const locked = computed(() => working.value || Boolean(pendingDraft.value));
+
+// Print an independent snapshot so document content and undo keep their current state.
+async function exportPdf() {
+  const content = editor.value?.view.dom;
+  if (!content || locked.value || activeBoardId.value) return;
+  printing.value = true;
+  commands.dismiss();
+  try {
+    await printVisualDocument(content, name.value);
+  } catch {
+    notify({ severity: "error", title: "Could not open the PDF print dialog" });
+  } finally {
+    printing.value = false;
+  }
+}
 
 // Animate only a collapsed text selection and let the native caret handle IME composition.
 const { caret, trail, refresh: refreshCaret, hide: hideCaret } = useAnimatedCaret(writingPane, () => {
@@ -511,7 +528,7 @@ defineExpose({
   enter,
   navigationBlocked: working,
   requestClose: () => {
-    if (imageBusy.value || picking.value || canvasComponent.value?.exporting) return Promise.resolve(false);
+    if (imageBusy.value || picking.value || printing.value || canvasComponent.value?.exporting) return Promise.resolve(false);
     canvasComponent.value?.finishEditing();
     return session.requestClose();
   },
@@ -532,6 +549,7 @@ defineExpose({
         <button type="button" :disabled="locked || !native" @click="openFile">Open</button>
         <button type="button" class="primary-button" :disabled="locked || !native" @click="session.save()">Save</button>
         <button type="button" :disabled="locked || !native" @click="session.save(true)">Save As</button>
+        <button type="button" :disabled="locked" @click="exportPdf">Print / PDF</button>
       </div>
     </header>
     <div v-if="pendingDraft || externalChange || recoveryError" class="visual-notices">

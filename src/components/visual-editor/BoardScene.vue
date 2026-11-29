@@ -4,7 +4,7 @@ import { computed, useId } from "vue";
 
 import type { PlacedNode, boardScene } from "../../utils/visual-editor/board";
 
-const props = defineProps<{ scene: ReturnType<typeof boardScene>; selection?: readonly string[]; editing?: string }>();
+const props = defineProps<{ scene: ReturnType<typeof boardScene>; selection?: readonly string[]; editing?: string; resizeEdges?: boolean }>();
 const arrow = useId();
 
 // Bound text to each shape and keep a readable line count at normal zoom.
@@ -34,7 +34,8 @@ function lines(node: PlacedNode) {
   return result;
 }
 
-const pieces = computed(() => props.scene.nodes.map((node) => ({ node, label: lines(node) })));
+// Use the same wrapped topic lines that determine layout and export bounds.
+const pieces = computed(() => props.scene.nodes.map((node) => ({ node, label: node.topicLines ?? lines(node) })));
 const diamond = ({ width, height }: PlacedNode) =>
   `0,${-height / 2} ${width / 2},0 0,${height / 2} ${-width / 2},0`;
 </script>
@@ -64,6 +65,7 @@ const diamond = ({ width, height }: PlacedNode) =>
       :key="node.id"
       :transform="`translate(${node.x} ${node.y})`"
       :data-board-object="node.id"
+      :data-topic-role="node.topicRole"
       :class="['board-piece', `board-piece-${node.kind}`, `board-fill-${node.fill}`, { 'board-piece-selected': selection?.includes(node.id) }]"
     >
       <title>{{ node.text || "Empty text" }}</title>
@@ -74,7 +76,7 @@ const diamond = ({ width, height }: PlacedNode) =>
         :y="-node.height / 2"
         :width="node.width"
         :height="node.height"
-        :rx="node.kind === 'start' ? node.height / 2 : node.kind === 'note' ? 4 : 9"
+        :rx="node.kind === 'start' ? node.height / 2 : node.topicRole === 'root' ? 17 : node.kind === 'note' ? 4 : 9"
         class="board-piece-outline"
       />
       <template v-if="editing !== node.id">
@@ -85,7 +87,20 @@ const diamond = ({ width, height }: PlacedNode) =>
           :y="(index - (label.length - 1) / 2) * 16 + 5"
         >{{ line }}</text>
       </template>
-      <text v-if="node.collapsed" :x="node.width / 2 - 12" y="5" class="board-collapsed">+</text>
+      <text v-if="node.collapsed" :x="node.width / 2 - 10" y="5" class="board-collapsed">+</text>
+      <!-- The transparent stroke follows the actual outline, including diamonds and rounded ends. -->
+      <template v-if="resizeEdges && ['start', 'process', 'decision'].includes(node.kind)">
+        <polygon v-if="node.kind === 'decision'" :points="diamond(node)" class="board-resize-edge" />
+        <rect
+          v-else
+          :x="-node.width / 2"
+          :y="-node.height / 2"
+          :width="node.width"
+          :height="node.height"
+          :rx="node.kind === 'start' ? node.height / 2 : 9"
+          class="board-resize-edge"
+        />
+      </template>
     </g>
   </g>
 </template>
