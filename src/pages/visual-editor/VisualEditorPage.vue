@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch }
 import { Editor, EditorContent, VueNodeViewRenderer } from "@tiptap/vue-3";
 import type { ChainedCommands, JSONContent } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
-import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, deleteTable } from "@tiptap/pm/tables";
+import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, isInTable } from "@tiptap/pm/tables";
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
 
 import { visualEditor } from "../../api/visual-editor";
@@ -23,7 +23,8 @@ import { useSlashTrigger } from "../../composables/markdown-editor/use-slash-men
 import { useAnimatedCaret } from "../../composables/markdown-editor/use-animated-caret";
 import EditorCaret from "../../components/markdown-editor/EditorCaret.vue";
 import VisualBlockControls from "../../components/markdown-editor/VisualBlockControls.vue";
-import type { Block } from "../../utils/markdown-editor/visual-blocks";
+import { activeBlock, type Block } from "../../utils/markdown-editor/visual-blocks";
+import { editBlock } from "../../utils/markdown-editor/editor-block-actions";
 
 const props = defineProps<{ active: boolean; decide: (name: string) => Promise<VisualCloseChoice> }>();
 const emit = defineEmits<{ file: [path: string, excerpt: string]; missing: [path: string] }>();
@@ -168,12 +169,13 @@ function replaceContent(content: JSONContent) {
       if (update.docChanged) gutterTarget.value = undefined;
       refreshCaret();
     },
-    onFocus: () => {
+    onFocus: ({ editor: current }) => {
+      commands.restoreOnFocus(current.view);
       transaction.value += 1;
       refreshCaret();
     },
     onBlur: () => {
-      commands.dismiss();
+      commands.suspend();
       transaction.value += 1;
       hideCaret();
     },
@@ -234,11 +236,11 @@ const tableCommands = [
   { label: "Add column", run: addColumnAfter },
   { label: "Delete row", run: deleteRow },
   { label: "Delete column", run: deleteColumn },
-  { label: "Delete table", run: deleteTable },
+  { label: "Delete table" },
 ];
 const selectionInTable = computed(() => {
   void transaction.value;
-  return editor.value?.isActive("table") ?? false;
+  return editor.value ? isInTable(editor.value.view.state) : false;
 });
 
 // Keep writing commands and block insertion on the same transaction as removing the typed query.
@@ -274,6 +276,7 @@ const menuChoices = computed(() => gutterTarget.value
 const contextPosition = ref<{ left: number; top: number }>();
 const contextMenu = ref<HTMLElement>();
 const tableMenuOpen = ref(false);
+let returningFromTableAction = false;
 const textSelected = computed(() => {
   void transaction.value;
   const selection = editor.value?.state.selection;
@@ -343,7 +346,7 @@ function positionCommands() {
     return;
   }
   const inContext = tableMenuOpen.value || contextMenu.value?.contains(document.activeElement);
-  if (!current.isFocused && !inContext) return;
+  if (!current.view.hasFocus() && !inContext) return;
   const { empty, from } = current.view.state.selection;
   if (!slash.value && (selectionInTable.value || textSelected.value)) {
     const anchor = current.view.coordsAtPos(from);
@@ -401,10 +404,33 @@ watch([slash, activeOption, editor], () => {
   }
 });
 
-function editTable(command: typeof addRowAfter) {
+// Share whole-table deletion with the block handle so a last table leaves a writable paragraph.
+function editTable(command?: typeof addRowAfter) {
   const current = editor.value;
-  if (current) command(current.state, current.view.dispatch);
-  current?.commands.focus();
+  if (!current || locked.value || !isInTable(current.view.state)) return;
+  returningFromTableAction = true;
+  tableMenuOpen.value = false;
+  if (command) {
+    command(current.view.state, current.view.dispatch);
+  } else {
+    const block = activeBlock(current.view.state.selection.$anchor);
+    if (block?.node.type.spec.tableRole === "table") {
+      blockError.value = editBlock(current, block, "delete", validateVisualBlocks) ?? "";
+    }
+  }
+  void nextTick(() => {
+    if (props.active && editor.value === current && !locked.value) current.view.focus();
+  });
+}
+
+// Reka should return focus to its trigger on dismissal, and leave command-driven focus alone.
+function tableMenuChanged(open: boolean) {
+  tableMenuOpen.value = open;
+  if (open) returningFromTableAction = false;
+}
+
+function restoreTableMenuFocus(event: Event) {
+  if (returningFromTableAction) event.preventDefault();
 }
 
 // Keep picker scope Visual here. Editor home can dispatch either local file format.
@@ -458,7 +484,10 @@ watch([locked, activeBoardId, () => props.active], () => {
   blockError.value = "";
 });
 watch(() => props.active, (active) => {
-  if (!active) session.flush();
+  if (!active) {
+    commands.dismiss();
+    session.flush();
+  }
 });
 onScopeDispose(() => {
   window.removeEventListener("keydown", shortcut);
@@ -602,11 +631,22 @@ defineExpose({
             <button type="button" aria-label="Inline code" :aria-pressed="editor.isActive('code')" @mousedown.prevent @click="editor.chain().focus().toggleCode().run()">&lt;/&gt;</button>
             <button type="button" @mousedown.prevent @click="openLink">Link</button>
           </template>
-          <DropdownMenuRoot v-if="selectionInTable" v-model:open="tableMenuOpen">
-            <DropdownMenuTrigger>Table actions</DropdownMenuTrigger>
+          <DropdownMenuRoot
+            v-if="selectionInTable"
+            :open="tableMenuOpen"
+            :modal="false"
+            @update:open="tableMenuChanged"
+          >
+            <DropdownMenuTrigger @mousedown.prevent>Table actions</DropdownMenuTrigger>
             <DropdownMenuPortal>
-              <DropdownMenuContent class="editor-menu">
-                <DropdownMenuItem v-for="command in tableCommands" :key="command.label" class="editor-menu-item" @select="editTable(command.run)">
+              <DropdownMenuContent class="editor-menu" @close-auto-focus="restoreTableMenuFocus">
+                <DropdownMenuItem
+                  v-for="command in tableCommands"
+                  :key="command.label"
+                  class="editor-menu-item"
+                  :disabled="command.run ? !command.run(editor.view.state) : false"
+                  @select="editTable(command.run)"
+                >
                   {{ command.label }}
                 </DropdownMenuItem>
               </DropdownMenuContent>

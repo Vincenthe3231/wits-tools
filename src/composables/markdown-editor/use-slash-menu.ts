@@ -1,7 +1,8 @@
 /** Shares slash-command tracking across editors and preserves surrounding Markdown content. */
 import { computed, ref, type ShallowRef } from "vue";
 import type { Editor } from "@tiptap/vue-3";
-import type { Transaction } from "@tiptap/pm/state";
+import type { EditorState, Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 
 import {
   blockActions,
@@ -12,27 +13,36 @@ import {
 } from "../../utils/markdown-editor/visual-blocks";
 
 export function useSlashTrigger<T extends { label: string }>(actions: () => readonly T[]) {
-  const slash = ref<{ from: number; to: number; query: string; literal: boolean }>();
+  const trigger = ref<{ from: number; to: number; query: string }>();
+  const suspended = ref(false);
+  const slash = computed(() => suspended.value ? undefined : trigger.value);
   const activeOption = ref(0);
   const choices = computed(() =>
     actions().filter((item) =>
-      item.label.toLowerCase().replace(/\s/g, "").includes(slash.value?.query.toLowerCase() ?? ""),
+      item.label.toLowerCase().replace(/\s/g, "").includes(trigger.value?.query.toLowerCase() ?? ""),
     ),
   );
 
-  // A typed slash has a document range. The gutter button starts with an empty range.
-  function start(from: number, literal = true) {
-    slash.value = { from, to: from + Number(literal), query: "", literal };
+  // Start a fresh command only for a slash typed directly in the document.
+  function start(from: number) {
+    trigger.value = { from, to: from + 1, query: "" };
+    suspended.value = false;
     activeOption.value = 0;
   }
 
   // Follow the live trigger through edits and dismiss it when Space is inserted or the caret leaves.
   function update(transaction: Transaction) {
-    const range = slash.value;
+    const range = trigger.value;
     if (!range) {
       return;
     }
-    const mapped = transaction.mapping.mapResult(range.from, range.literal ? 1 : -1);
+    const mapped = transaction.mapping.mapResult(range.from, 1);
+    if (suspended.value) {
+      const to = transaction.mapping.map(range.to, -1);
+      if (mapped.deleted || !matches(transaction, mapped.pos, to, range.query)) dismiss();
+      else trigger.value = { ...range, from: mapped.pos, to };
+      return;
+    }
     const { $head, empty } = transaction.selection;
     const text = transaction.doc.textBetween(
       mapped.pos,
@@ -43,27 +53,51 @@ export function useSlashTrigger<T extends { label: string }>(actions: () => read
     if (
       mapped.deleted ||
       !empty ||
-      $head.pos < mapped.pos + Number(range.literal) ||
+      $head.pos < mapped.pos + 1 ||
       mapped.pos < $head.start() ||
-      (range.literal && !text.startsWith("/")) ||
+      !text.startsWith("/") ||
       /[ \n]/.test(text)
     ) {
       dismiss();
       return;
     }
-    const query = range.literal ? text.slice(1) : text;
+    const query = text.slice(1);
     if (query !== range.query) {
       activeOption.value = 0;
     }
-    slash.value = { from: mapped.pos, to: $head.pos, query, literal: range.literal };
+    trigger.value = { from: mapped.pos, to: $head.pos, query };
   }
 
-  // Keep the literal input when the user cancels or leaves the editor.
+  // A suspended command stays valid only at its original caret and with the same query.
+  function matches(state: Pick<EditorState, "doc" | "selection">, from: number, to: number, query: string) {
+    const { $head, empty } = state.selection;
+    return empty && $head.pos === to && from >= $head.start() && from < to &&
+      state.doc.textBetween(from, to, "\n", "\n") === "/" + query;
+  }
+
+  function suspend() {
+    if (trigger.value) suspended.value = true;
+  }
+
+  // Wait for the browser to place the caret when focus returns by clicking in the editor.
+  function restoreOnFocus(view: EditorView) {
+    const range = trigger.value;
+    if (!suspended.value || !range) return;
+    requestAnimationFrame(() => {
+      const current = trigger.value;
+      if (!suspended.value || !current || view.isDestroyed || !view.hasFocus()) return;
+      if (matches(view.state, current.from, current.to, current.query)) suspended.value = false;
+      else dismiss();
+    });
+  }
+
+  // Keep the literal input when the user cancels or the command target changes.
   function dismiss() {
-    slash.value = undefined;
+    trigger.value = undefined;
+    suspended.value = false;
   }
 
-  return { slash, activeOption, choices, start, update, dismiss };
+  return { slash, activeOption, choices, start, update, dismiss, suspend, restoreOnFocus };
 }
 
 export function useSlashMenu(editor: ShallowRef<Editor | undefined>) {

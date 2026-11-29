@@ -36,12 +36,22 @@ describe("Visual Markdown compatibility", () => {
     "> A quote\n\n2. Second\n3. Third\n",
     "```js\nconst sample = '<strong>';\n```\n",
     "\uFEFF# Windows\r\n\r\nFirst paragraph.\r\n",
+    "---",
+    "---\n",
+    "***\n",
+    "\uFEFF---\r\n\r\n# Body\r\n",
+    "Before\n\n---\n\nAfter\n",
+    "Before\n\n***\n\nAfter\n",
+    "---\n\nBody\n\n---\n\nNext section\n",
+    "Setext title\n---\n",
   ])("opens supported source: %j", (markdown) => {
     expect(check(markdown)).toHaveProperty("content");
   });
 
   test.each([
     ["---\ntitle: Note\n---\n# Note", "front matter"],
+    ["\uFEFF---\r\n# metadata\r\ntitle: Note\r\n...\r\n# Note", "front matter"],
+    ["+++\ntitle = 'Note'\n+++\n# Note", "front matter"],
     ["<!-- comment -->\n\n# Note", "raw HTML"],
     ["| A | B |\n| --- | --- |\n| a | b |", "tables"],
   ])("keeps %j in Source", (markdown, reason) => {

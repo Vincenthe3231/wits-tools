@@ -157,9 +157,12 @@ function prepare(markdown: string): VisualIssue | undefined {
         refresh();
       }
     },
-    onFocus: () => refresh(),
+    onFocus: ({ editor: current }) => {
+      commands.restoreOnFocus(current.view);
+      refresh();
+    },
     onBlur: () => {
-      commands.dismiss();
+      commands.suspend();
       hide();
     },
   });
@@ -212,21 +215,12 @@ function restoreLinkFocus() {
 // Keep menu geometry synchronized after results change size.
 watch(slash, () => void nextTick(positionSlash), { flush: "post" });
 
-// A click outside the popup dismisses it even when the editor keeps focus.
-function dismissSlashOutside(event: PointerEvent) {
-  if (slash.value && event.target instanceof Node && !popup.value?.contains(event.target)) {
-    commands.dismiss();
-  }
-}
-
 // Update the anchor when the window changes size without requiring a keystroke.
 onMounted(() => {
-  document.addEventListener("pointerdown", dismissSlashOutside, true);
   window.addEventListener("resize", positionSlash);
 });
 
 onScopeDispose(() => {
-  document.removeEventListener("pointerdown", dismissSlashOutside, true);
   window.removeEventListener("resize", positionSlash);
 });
 

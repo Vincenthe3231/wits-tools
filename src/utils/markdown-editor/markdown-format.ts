@@ -14,7 +14,6 @@ const sourceOnly = new Map([
   ["html", "raw HTML"],
   ["table", "tables"],
   ["del", "strikethrough"],
-  ["hr", "thematic breaks"],
 ]);
 
 // Give empty blocks explicit Markdown so inserting one is safe before the user types.
@@ -46,6 +45,12 @@ const VisualStarterKit = StarterKit.extend({
               ? (this.parent?.(node, helpers, context) ?? "")
               : "#".repeat(Number(node.attrs?.level ?? 1));
           },
+        });
+      }
+      if (extension.name === "horizontalRule") {
+        return extension.extend({
+          // An edited document may begin with a divider. Use a marker that cannot open YAML.
+          renderMarkdown: () => "***",
         });
       }
       if (extension.name === "blockquote") {
@@ -87,7 +92,6 @@ const VisualTaskItem = TaskItem.extend({
 export function markdownExtensions() {
   return [
     VisualStarterKit.configure({
-      horizontalRule: false,
       strike: false,
       underline: false,
       trailingNode: false,
@@ -109,9 +113,22 @@ export type VisualIssue = {
 
 type VisualContent = { content: JSONContent } | VisualIssue;
 
+// A leading dash rule is Markdown unless a closing fence surrounds YAML-like metadata.
+function hasFrontMatter(source: string) {
+  if (/^\+\+\+[ \t]*\r?\n/.test(source)) return true;
+  const opening = /^---[ \t]*\r?\n/.exec(source);
+  if (!opening) return false;
+  const body = source.slice(opening[0].length);
+  const closing = /^(?:---|\.\.\.)[ \t]*(?=\r?\n|$)/m.exec(body);
+  if (!closing) return false;
+  const firstEntry = body.slice(0, closing.index).split(/\r?\n/).map((line) => line.trim())
+    .find((line) => line && !line.startsWith("#"));
+  return firstEntry !== undefined && /^(?:[{[%]|(?:-\s+)?[^:]+:(?:\s|$))/.test(firstEntry);
+}
+
 export function checkedVisualContent(editor: Editor, markdown: string): VisualContent {
   const source = markdown.replace(/^\uFEFF/, "");
-  if (/^(---|\+\+\+)[ \t]*\r?\n/.test(source)) {
+  if (hasFrontMatter(source)) {
     return { code: "visualUnsupportedContent", reason: "This document contains front matter. Edit it in Source mode." };
   }
 

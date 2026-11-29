@@ -193,12 +193,6 @@
   border-inline-start: 3px solid var(--accent-strong);
 }
 
-.visual-document-body :deep(hr) {
-  margin-block: 1.25rem;
-  border: 0;
-  border-top: 1px solid var(--surface-selected);
-}
-
 .visual-document-body :deep(code) {
   font-family: var(--font-code);
   background: var(--surface-toolbar);
