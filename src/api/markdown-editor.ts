@@ -8,6 +8,7 @@ export interface OpenDocument {
   markdown: string;
   fileBacked: boolean;
   path: string | null;
+  modifiedAt?: number | null;
 }
 
 // Keep accepted Rust identifiers explicit and distinguish failures owned by Vue.
@@ -61,8 +62,8 @@ export const markdownEditor = {
   reset: () => editorInvoke<void>("reset", "editor_reset"),
   recoveryInfo: () => editorInvoke<string | null>("recoveryRead", "editor_recovery_info"),
   restore: () => editorInvoke<OpenDocument>("recoveryRead", "editor_restore"),
-  updateRecovery: (markdown: string | null) =>
-    editorInvoke<void>("recoveryWrite", "editor_update_recovery", { markdown }),
+  updateRecovery: (markdown: string | null, modifiedAt: number | null) =>
+    editorInvoke<void>("recoveryWrite", "editor_update_recovery", { markdown, modifiedAt }),
   // Export the current snapshot without altering the saved-file association.
   exportPackage: (contents: { markdown: string; assets: { source: string; target: string }[] }) =>
     editorInvoke<boolean>("exportPackage", "editor_export_package", contents),

@@ -22,6 +22,7 @@ export function useVisualSession(
   const file = shallowRef<VisualFile | null>(null);
   const pendingDraft = shallowRef<VisualSnapshot>();
   const dirty = ref(false);
+  const modifiedAt = ref<number | null>(null);
   const busy = ref(false);
   const externalChange = ref(false);
   const recoveryError = ref("");
@@ -49,12 +50,13 @@ export function useVisualSession(
   }
 
   function snapshot(): VisualSnapshot {
-    return { document: { version: 1, content: current()!.getJSON() }, file: file.value };
+    return { document: { version: 1, content: current()!.getJSON() }, file: file.value, modifiedAt: modifiedAt.value };
   }
 
   // Batch quick edits while retaining the complete file and its original fingerprint.
   function edited() {
     dirty.value = true;
+    modifiedAt.value = Date.now();
     if (!native) return;
     clearTimeout(timer);
     timer = setTimeout(() => void queueDraft(snapshot()), 500);
@@ -81,6 +83,7 @@ export function useVisualSession(
     validateVisualDocument(next.document, editor.schema);
     replaceContent(next.document.content);
     file.value = next.file;
+    modifiedAt.value = next.modifiedAt ?? null;
     dirty.value = recovered;
     externalChange.value = false;
   }
@@ -89,9 +92,10 @@ export function useVisualSession(
   async function write(saveAs = false) {
     const next = snapshot();
     if (dirty.value) await queueDraft(next);
-    const saved = await visualEditor.save(next.document, next.file, saveAs);
+    const saved = await visualEditor.save(next.document, next.file, saveAs, modifiedAt.value);
     if (!saved) return false;
     file.value = saved;
+    modifiedAt.value ??= Date.now();
     dirty.value = false;
     externalChange.value = false;
     await queueDraft(null);
@@ -171,7 +175,7 @@ export function useVisualSession(
   onScopeDispose(() => clearTimeout(timer));
 
   return {
-    name, native, dirty, busy, pendingDraft, externalChange, recoveryError,
+    name, modifiedAt, native, dirty, busy, pendingDraft, externalChange, recoveryError,
     edited, initialize, open, resolveDraft, requestClose, finishClose,
     save: (saveAs = false) => run(saveAs ? "saveAs" : "save", () => write(saveAs)),
     flush: () => { if (dirty.value && current()) void queueDraft(snapshot()); },

@@ -87,6 +87,7 @@ pub(super) fn open(path: &Path) -> EditorResult<(OpenDocument, FileVersion)> {
             name: name(&path),
             markdown,
             path: Some(path.clone()),
+            modified_at: super::modified_at(&path),
         },
         FileVersion { path, fingerprint },
     ))

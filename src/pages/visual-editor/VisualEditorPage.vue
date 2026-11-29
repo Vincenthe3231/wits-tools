@@ -526,6 +526,7 @@ async function enter(path?: string, onOpened?: (path: string) => void) {
 
 defineExpose({
   enter,
+  resumeDetails: computed(() => ({ name: name.value, modifiedAt: session.modifiedAt.value })),
   navigationBlocked: working,
   requestClose: () => {
     if (imageBusy.value || picking.value || printing.value || canvasComponent.value?.exporting) return Promise.resolve(false);

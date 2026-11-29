@@ -681,7 +681,7 @@ defineExpose({ exporting, finishEditing: () => {
     >
       <!-- The compact rail stays within reach while the viewport moves underneath it. -->
       <div class="board-tools" role="group" aria-label="Board tools">
-      <button type="button" title="Templates" class="board-templates-button" @click="openTemplates">Templates</button>
+      <button type="button" title="Templates" @click="openTemplates"><WorkspaceIcon name="grid" /><span class="sr-only">Templates</span></button>
       <button type="button" title="Select" :aria-pressed="mode === 'select' && !placement" @click="placement = undefined; canvas.pickMode('select')"><WorkspaceIcon name="pointer" /><span class="sr-only">Select</span></button>
       <button type="button" title="Pan" :aria-pressed="mode === 'pan'" @click="placement = undefined; canvas.pickMode('pan')"><WorkspaceIcon name="pan" /><span class="sr-only">Pan</span></button>
       <button type="button" title="Sticky note" :aria-pressed="placement === 'note'" @click="armPlacement('note')"><WorkspaceIcon name="note" /><span class="sr-only">Sticky note</span></button>

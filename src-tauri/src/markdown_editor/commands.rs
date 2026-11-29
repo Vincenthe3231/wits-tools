@@ -130,7 +130,8 @@ pub fn editor_recovery_info(app: AppHandle) -> EditorResult<Option<String>> {
 #[tauri::command]
 pub fn editor_restore(app: AppHandle, state: State<EditorState>) -> EditorResult<OpenDocument> {
     let mut current = current_file(&state)?;
-    let draft = recovery::read(&recovery_path(&app)?)?.ok_or_else(|| {
+    let recovery_file = recovery_path(&app)?;
+    let draft = recovery::read(&recovery_file)?.ok_or_else(|| {
         EditorError::new(
             EditorErrorCode::RecoveryFailed,
             "The recovery draft is unavailable.",
@@ -143,12 +144,19 @@ pub fn editor_restore(app: AppHandle, state: State<EditorState>) -> EditorResult
         file_backed: current.is_some(),
         name: draft.name,
         markdown: draft.markdown,
+        modified_at: draft
+            .modified_at
+            .or_else(|| super::modified_at(&recovery_file)),
     })
 }
 
 /// Persist unsaved Markdown with its file association, or clear the snapshot when requested.
 #[tauri::command]
-pub async fn editor_update_recovery(app: AppHandle, markdown: Option<String>) -> EditorResult<()> {
+pub async fn editor_update_recovery(
+    app: AppHandle,
+    markdown: Option<String>,
+    modified_at: Option<u64>,
+) -> EditorResult<()> {
     let state = app.state::<EditorState>();
     let current = current_file(&state)?;
     let path = recovery_path(&app)?;
@@ -166,6 +174,7 @@ pub async fn editor_update_recovery(app: AppHandle, markdown: Option<String>) ->
             name,
             markdown,
             original: current.clone(),
+            modified_at,
         },
     )
 }

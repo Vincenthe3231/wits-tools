@@ -242,7 +242,7 @@ const closeError = useWindowClose(async () => {
                 :key="route.path"
                 v-bind="isDashboard ? { query: toolQuery } : route.name === 'editor' ? {
                   entries, storageError, enterMarkdown, enterVisual, openDocument,
-                  hasSession: Boolean(editor), hasVisualSession: Boolean(visual),
+                  markdownResume: editor?.resumeDetails, visualResume: visual?.resumeDetails,
                   pickingDocument, sidebarOpen, query: editorQuery,
                   'onUpdate:query': (value: string) => editorQuery = value,
                   togglePin: library.togglePin, remove: library.remove,

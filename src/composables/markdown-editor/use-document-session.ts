@@ -16,6 +16,7 @@ export function useDocumentSession(
   recordFile: (path: string, markdown: string) => void,
 ) {
   const name = ref("Untitled");
+  const modifiedAt = ref<number | null>(null);
   const documentKind = ref<"Untitled" | "FileBacked">("Untitled");
   const mode = ref<"source" | "visual">("source");
   const buffer = ref("");
@@ -37,6 +38,7 @@ export function useDocumentSession(
   // Replace the session baseline and reset editor history for the new document.
   function adopt(document?: OpenDocument, recovered = false) {
     name.value = document?.name ?? "Untitled";
+    modifiedAt.value = document?.modifiedAt ?? null;
     documentKind.value = document?.fileBacked ? "FileBacked" : "Untitled";
     buffer.value = document?.markdown ?? "";
     saved.value = recovered ? null : buffer.value;
@@ -85,10 +87,11 @@ export function useDocumentSession(
     try {
       materialize();
       const snapshot = dirty.value ? buffer.value : null;
+      const timestamp = modifiedAt.value;
       recoveryQueue = recoveryQueue.then(async () => {
         snapshotState.value = "Writing";
         try {
-          await markdownEditor.updateRecovery(snapshot);
+          await markdownEditor.updateRecovery(snapshot, timestamp);
           recoveryError.value = "";
           snapshotState.value = recoveryTimer ? "Pending" : "Idle";
         } catch (cause) {
@@ -111,7 +114,9 @@ export function useDocumentSession(
 
   // Source edits already arrive as Markdown and can update the buffer immediately.
   function editSource(markdown: string) {
+    if (markdown === buffer.value) return;
     buffer.value = markdown;
+    modifiedAt.value = Date.now();
     status.value = "";
     scheduleRecovery();
   }
@@ -119,6 +124,7 @@ export function useDocumentSession(
   // Defer serialization while still marking the Visual edit as unsaved.
   function editVisual() {
     visualEdited.value = true;
+    modifiedAt.value = Date.now();
     status.value = "";
     scheduleRecovery();
   }
@@ -173,6 +179,7 @@ export function useDocumentSession(
         return false;
       }
       name.value = storedPath.replace(/^.*[\\/]/, "");
+      modifiedAt.value ??= Date.now();
       recordFile(storedPath, buffer.value);
       documentKind.value = "FileBacked";
       saved.value = buffer.value;
@@ -207,6 +214,7 @@ export function useDocumentSession(
 
   return {
     name,
+    modifiedAt,
     documentKind,
     operation,
     snapshotState,

@@ -46,6 +46,7 @@ mod tests {
             name: "Untitled".into(),
             markdown: "first".into(),
             original: None,
+            modified_at: Some(1_700_000_000_000),
         };
         assert!(read(&path).unwrap().is_none());
         write(&path, &draft).unwrap();
@@ -53,6 +54,7 @@ mod tests {
         draft.markdown = "\u{feff}updated\r\n".into();
         write(&path, &draft).unwrap();
         assert_eq!(read(&path).unwrap().unwrap().markdown, draft.markdown);
+        assert_eq!(read(&path).unwrap().unwrap().modified_at, draft.modified_at);
 
         clear(&path).unwrap();
         clear(&path).unwrap();

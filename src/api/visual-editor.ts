@@ -16,14 +16,15 @@ export interface VisualFile {
 export interface VisualSnapshot {
   document: VisualDocument;
   file: VisualFile | null;
+  modifiedAt?: number | null;
 }
 
 // Keep paths and revision fingerprints at the file boundary, outside the rich-text schema.
 export const visualEditor = {
   pick: (visualOnly = false) => editorInvoke<string | null>("open", "visual_pick_file", { visualOnly }),
   open: (path: string) => editorInvoke<VisualSnapshot>("open", "visual_open", { path }),
-  save: (document: VisualDocument, original: VisualFile | null, saveAs: boolean) =>
-    editorInvoke<VisualFile | null>(saveAs ? "saveAs" : "save", "visual_save", { document, original, saveAs }),
+  save: (document: VisualDocument, original: VisualFile | null, saveAs: boolean, modifiedAt: number | null) =>
+    editorInvoke<VisualFile | null>(saveAs ? "saveAs" : "save", "visual_save", { document, original, saveAs, modifiedAt }),
   readDraft: () => editorInvoke<VisualSnapshot | null>("recoveryRead", "visual_read_draft"),
   writeDraft: (snapshot: VisualSnapshot | null) =>
     editorInvoke<void>("recoveryWrite", "visual_write_draft", { snapshot }),

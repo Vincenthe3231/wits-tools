@@ -308,6 +308,7 @@ onScopeDispose(() => window.removeEventListener("keydown", shortcuts));
 
 defineExpose({
   enter,
+  resumeDetails: computed(() => ({ name: name.value, modifiedAt: session.modifiedAt.value })),
   requestClose,
   navigationBlocked: computed(
     () => working.value || replacement.value !== undefined || recovery.value.phase === "Available",

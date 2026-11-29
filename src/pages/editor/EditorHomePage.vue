@@ -9,6 +9,8 @@ import EditorLibrarySearch from "../../components/editor/EditorLibrarySearch.vue
 import WorkspaceIcon from "../../components/ui/WorkspaceIcon.vue";
 import type { EditorShortcut } from "../../composables/editor/use-editor-library";
 
+type ResumeDetails = { name: string; modifiedAt: number | null };
+
 const props = defineProps<{
   entries: EditorShortcut[];
   storageError: boolean;
@@ -17,8 +19,8 @@ const props = defineProps<{
   openDocument: (path?: string, repair?: string) => Promise<void>;
   pickingDocument: boolean;
   sidebarOpen: boolean;
-  hasSession: boolean;
-  hasVisualSession: boolean;
+  markdownResume?: ResumeDetails;
+  visualResume?: ResumeDetails;
   togglePin: (path: string) => void;
   remove: (path: string) => void;
 }>();
@@ -28,6 +30,13 @@ const query = defineModel<string>("query", { required: true });
 const layout = ref<"list" | "grid">("list");
 const native = isTauri();
 const page = ref<HTMLElement>();
+
+// Format dates in the user's local timezone and keep each live session at its own route.
+const changeTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const resumeActions = computed(() => [
+  { label: "Resume Markdown", icon: "document", route: "markdown-editor", details: props.markdownResume },
+  { label: "Resume Visual", icon: "visual-document", route: "visual-editor", details: props.visualResume },
+] as const);
 // Put focus on the page when returning from a document, including a cancelled picker.
 onActivated(() => page.value?.focus({ preventScroll: true }));
 const filtered = computed(() => {
@@ -42,14 +51,15 @@ const filtered = computed(() => {
 
 <template>
   <main ref="page" class="editor-home" tabindex="-1">
-    <!-- Give document creation its own tile and keep file opening a secondary action. -->
+    <!-- Align equally sized file actions and live-session shortcuts at opposite edges. -->
     <header class="editor-home-heading"><h1>Home</h1></header>
     <div class="editor-home-actions">
+      <div class="editor-action-group" role="group" aria-label="File actions">
         <DropdownMenuRoot>
-          <DropdownMenuTrigger class="editor-create-tile">
-            <span class="editor-create-icon"><WorkspaceIcon name="new-document" /></span>
-            <span class="editor-create-label"><strong>New</strong><small>Create a new document</small></span>
-            <WorkspaceIcon class="editor-create-chevron" name="chevron" />
+          <DropdownMenuTrigger class="editor-home-action editor-home-action-primary">
+            <WorkspaceIcon name="new-document" />
+            <strong>New</strong>
+            <WorkspaceIcon name="chevron" />
           </DropdownMenuTrigger>
           <DropdownMenuPortal>
             <DropdownMenuContent class="editor-menu" align="start" :side-offset="5">
@@ -62,11 +72,25 @@ const filtered = computed(() => {
             </DropdownMenuContent>
           </DropdownMenuPortal>
         </DropdownMenuRoot>
-        <button class="editor-open-file" type="button" :disabled="!native || pickingDocument" @click="openDocument()">
-          <WorkspaceIcon name="folder" />Open file
+        <button class="editor-home-action" type="button" :disabled="!native || pickingDocument" @click="openDocument()">
+          <WorkspaceIcon name="folder" /><strong>Open file</strong>
         </button>
-        <RouterLink v-if="hasSession" class="editor-resume" :to="{ name: 'markdown-editor' }">Resume Markdown</RouterLink>
-        <RouterLink v-if="hasVisualSession" class="editor-resume" :to="{ name: 'visual-editor' }">Resume Visual</RouterLink>
+      </div>
+      <div v-if="markdownResume || visualResume" class="editor-action-group" role="group" aria-label="Resume editing">
+        <template v-for="{ label, icon, route, details } in resumeActions" :key="route">
+          <RouterLink v-if="details" class="editor-home-action" :to="{ name: route }">
+            <WorkspaceIcon :name="icon" />
+            <span class="editor-resume-details">
+              <strong>{{ label }}</strong>
+              <span class="editor-resume-filename" :title="details.name">{{ details.name }}</span>
+              <time v-if="details.modifiedAt !== null" :datetime="new Date(details.modifiedAt).toISOString()">
+                <span class="sr-only">Last changed </span>{{ changeTime.format(details.modifiedAt) }}
+              </time>
+              <span v-else>{{ details.name === "Untitled" ? "No edits yet" : "Change time unavailable" }}</span>
+            </span>
+          </RouterLink>
+        </template>
+      </div>
     </div>
 
     <!-- List and Grid share one Recent region. Search moves here when the sidebar is collapsed. -->

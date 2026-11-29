@@ -78,6 +78,12 @@ pub struct VisualFile {
 pub struct VisualSnapshot {
     document: VisualDocument,
     file: Option<VisualFile>,
+    #[serde(
+        default,
+        rename = "modifiedAt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    modified_at: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -205,12 +211,14 @@ fn read_document(path: &Path) -> EditorResult<VisualSnapshot> {
     let bytes = read_bytes(&path)?;
     let document = serde_json::from_slice(&bytes).map_err(decode_error)?;
     encode(&document)?;
+    let modified_at = crate::markdown_editor::modified_at(&path);
     Ok(VisualSnapshot {
         document,
         file: Some(VisualFile {
             path,
             fingerprint: fingerprint(&bytes),
         }),
+        modified_at,
     })
 }
 
@@ -221,6 +229,7 @@ pub async fn visual_save(
     document: VisualDocument,
     original: Option<VisualFile>,
     save_as: bool,
+    modified_at: Option<u64>,
 ) -> EditorResult<Option<VisualFile>> {
     let bytes = encode(&document)?;
     let (selected, allow_replace) = if let Some(original) = &original
@@ -266,6 +275,7 @@ pub async fn visual_save(
                     snapshot: VisualSnapshot {
                         document,
                         file: original.clone(),
+                        modified_at,
                     },
                     pending_target: Some(path.to_owned()),
                 },
@@ -390,6 +400,7 @@ mod tests {
             snapshot: VisualSnapshot {
                 document: fixture(),
                 file: None,
+                modified_at: Some(1_700_000_000_000),
             },
             pending_target: Some(target.clone()),
         };
@@ -422,7 +433,14 @@ pub async fn visual_read_draft(app: AppHandle) -> EditorResult<Option<VisualSnap
         return Ok(None);
     }
     let draft: VisualDraft = serde_json::from_slice(&read_bytes(&path)?).map_err(decode_error)?;
-    recoverable(draft)
+    recoverable(draft).map(|snapshot| {
+        snapshot.map(|mut snapshot| {
+            snapshot.modified_at = snapshot
+                .modified_at
+                .or_else(|| crate::markdown_editor::modified_at(&path));
+            snapshot
+        })
+    })
 }
 
 // The original path and a pending Save As target can each confirm an already-committed draft.

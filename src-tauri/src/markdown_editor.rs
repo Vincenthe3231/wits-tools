@@ -10,7 +10,11 @@ mod recovery;
 pub(crate) use error::{EditorError, EditorErrorCode, EditorResult};
 pub(crate) use files::{write_attachment, write_recovery};
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::UNIX_EPOCH,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +33,13 @@ pub struct OpenDocument {
     name: String,
     markdown: String,
     path: Option<PathBuf>,
+    modified_at: Option<u64>,
+}
+
+// Keep missing file timestamps optional so they never block opening or restoring a document.
+pub(crate) fn modified_at(path: &Path) -> Option<u64> {
+    let time = std::fs::metadata(path).ok()?.modified().ok()?;
+    u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -37,6 +48,8 @@ struct RecoveryDraft {
     name: String,
     markdown: String,
     original: Option<FileVersion>,
+    #[serde(default)]
+    modified_at: Option<u64>,
 }
 
 #[derive(Default)]
