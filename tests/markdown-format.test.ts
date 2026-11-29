@@ -9,6 +9,7 @@ import {
 } from "../src/utils/markdown-editor/markdown-format";
 
 import { activeBlock, moveBlock } from "../src/utils/markdown-editor/visual-blocks";
+import { moveAdjacent } from "../src/utils/markdown-editor/editor-block-actions";
 
 function check(markdown: string) {
   const editor = new Editor({
@@ -44,6 +45,7 @@ describe("Visual Markdown compatibility", () => {
     "Before\n\n***\n\nAfter\n",
     "---\n\nBody\n\n---\n\nNext section\n",
     "Setext title\n---\n",
+    "## Release\n\n- Build\n  1. Compile\n  2. Package\n- Test\n\n1. Ship\n   - Notify team\n",
   ])("opens supported source: %j", (markdown) => {
     expect(check(markdown)).toHaveProperty("content");
   });
@@ -63,6 +65,39 @@ describe("Visual Markdown compatibility", () => {
       "\uFEFF# Changed\r\n\r\nBody",
     );
   });
+});
+
+// Moving a peer heading carries all its nested content through the Markdown round trip.
+test("moves an entire heading section past a peer heading", () => {
+  const testing = "## Testing\n\n### Browser\n\n- Run checks\n  1. Edge\n  2. Firefox";
+  const build = "## Build\n\nPackage the app.";
+  const editor = new Editor({
+    element: null,
+    extensions: markdownExtensions(),
+    content: `${testing}\n\n${build}`,
+    contentType: "markdown",
+  });
+  let applied: Transaction | undefined;
+  Object.defineProperty(editor, "view", {
+    value: {
+      dispatch: (transaction: Transaction) => { applied = transaction; },
+      focus: () => {},
+    },
+  });
+  try {
+    const section = activeBlock(editor.state.doc.resolve(1))!;
+    expect(moveBlock(editor, section, editor.state.doc.firstChild!.nodeSize)).toBe("Choose a different destination.");
+    expect(moveAdjacent(editor, section, 1)).toBeUndefined();
+    const doc = applied!.doc;
+    expect(doc.firstChild?.textContent).toBe("Build");
+    expect(doc.child(2).textContent).toBe("Testing");
+    expect(doc.child(3).textContent).toBe("Browser");
+    expect(doc.child(4).firstChild?.lastChild?.type.name).toBe("orderedList");
+    const reopened = check(editor.markdown!.serialize(doc.toJSON()));
+    expect("content" in reopened && editor.schema.nodeFromJSON(reopened.content).eq(doc)).toBe(true);
+  } finally {
+    editor.destroy();
+  }
 });
 
 // A block drag uses the same move transaction as keyboard block actions.

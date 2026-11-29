@@ -49,13 +49,43 @@ test("resumes the same slash range with its query and highlighted result", () =>
   }
 });
 
-// Leaving the command's paragraph invalidates the suspended range even if the caret comes back.
-test("discards the old menu after moving to another paragraph", () => {
+// Moving away closes the menu. Returning to the slash restores it with its query.
+test("reopens an existing slash query after returning from another paragraph", () => {
   const { menu, state } = commandFixture();
   menu.suspend();
   const moved = state.tr.setSelection(TextSelection.create(state.doc, 8));
   menu.update(moved);
-  menu.update(state.apply(moved).tr.setSelection(state.selection));
   expect(menu.slash.value).toBeUndefined();
-  expect(menu.choices.value).toHaveLength(3);
+  menu.update(state.apply(moved).tr.setSelection(state.selection));
+  expect(menu.slash.value?.query).toBe("head");
+  expect(menu.choices.value).toHaveLength(2);
+  expect(menu.activeOption.value).toBe(0);
+});
+
+// Each line uses its own insertion range when the caret moves between existing slashes.
+test("switches between two existing slash lines", () => {
+  const menu = useSlashTrigger(() => [{ label: "Quote" }]);
+  const doc = schema.node("doc", null, ["/", "/"].map((text) => schema.node("paragraph", null, schema.text(text))));
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 2) });
+  menu.start(1);
+  const moved = state.tr.setSelection(TextSelection.create(doc, 5));
+  menu.update(moved);
+  expect(menu.slash.value?.from).toBe(4);
+  menu.update(state.apply(moved).tr.setSelection(state.selection));
+  expect(menu.slash.value?.from).toBe(1);
+});
+
+// Joining the blank line with Backspace returns the caret to the original slash.
+test("reopens after joining the next line and closes when the slash is deleted", () => {
+  const menu = useSlashTrigger(() => [{ label: "Quote" }]);
+  const doc = schema.node("doc", null, [
+    schema.node("paragraph", null, schema.text("/")),
+    schema.node("paragraph"),
+  ]);
+  const state = EditorState.create({ doc, selection: TextSelection.create(doc, 4) });
+  const joined = state.tr.join(3);
+  menu.update(joined);
+  expect(menu.slash.value).toEqual({ from: 1, to: 2, query: "" });
+  menu.update(state.apply(joined).tr.delete(1, 2));
+  expect(menu.slash.value).toBeUndefined();
 });

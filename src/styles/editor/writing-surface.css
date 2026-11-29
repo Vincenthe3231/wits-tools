@@ -29,6 +29,42 @@
   border-top: 1px solid var(--surface-selected);
 }
 
+/* Indent each section level while keeping full-width blocks within the writing pane. */
+.editor-writing-surface .tiptap .editor-section-child {
+  --editor-section-inset: calc(var(--editor-section-depth) * clamp(0.625rem, 2vw, 1.25rem));
+  margin-inline-start: var(--editor-section-inset);
+  max-inline-size: calc(100% - var(--editor-section-inset));
+}
+
+/* Hide every child block and keep the toggle alongside the heading text. */
+.editor-writing-surface .tiptap .editor-folded-block {
+  display: none;
+}
+
+.editor-writing-surface .editor-heading-toggle {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  margin-inline-start: 0.35rem;
+  padding: 0;
+  place-items: center;
+  color: var(--accent-strong);
+  vertical-align: middle;
+}
+
+.editor-heading-toggle::after {
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  content: "";
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.editor-heading-toggle[aria-expanded="false"]::after {
+  transform: rotate(-45deg);
+}
+
 /* Anchor block controls to the pane edge independently of paragraph indentation. */
 .editor-block-gutter {
   position: absolute;

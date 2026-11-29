@@ -2,9 +2,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
 import type { Editor } from "@tiptap/vue-3";
+import type { Transaction } from "@tiptap/pm/state";
 import type { Node as DocumentNode } from "@tiptap/pm/model";
 
 import {
+  adjacentBlockDestination,
   blockAtPoint,
   blockDestinations,
   editBlock,
@@ -17,6 +19,7 @@ import {
   type Block,
   type BlockValidator,
 } from "../../utils/markdown-editor/visual-blocks";
+import { headingFoldsKey } from "../../utils/markdown-editor/heading-sections";
 
 const props = defineProps<{
   editor: Editor;
@@ -52,6 +55,16 @@ const destinations = computed(() =>
   picked.value ? blockDestinations(props.editor, picked.value) : [],
 );
 watch(() => props.editor.state.selection, positionHandle, { flush: "post" });
+// Folding can move the gutter target without changing the document or selection.
+watch(() => props.editor, (editor, _previous, cleanup) => {
+  const refreshFold = ({ transaction }: { transaction: Transaction }) => {
+    if (transaction.getMeta(headingFoldsKey) === undefined) return;
+    hover.value = undefined;
+    void nextTick(positionHandle);
+  };
+  editor.on("transaction", refreshFold);
+  cleanup(() => editor.off("transaction", refreshFold));
+}, { immediate: true });
 watch(() => props.locked, (locked) => {
   if (locked) dismiss();
   else positionHandle();
@@ -347,10 +360,10 @@ defineExpose({ openForSelection, dismiss });
           </button>
         </details>
         <button type="button" @click="perform('duplicate')">Duplicate</button>
-        <button type="button" :disabled="!picked.index" @click="perform(-1)">Move Up</button>
+        <button type="button" :disabled="adjacentBlockDestination(picked, -1) === undefined" @click="perform(-1)">Move Up</button>
         <button
           type="button"
-          :disabled="picked.index + 1 >= picked.parent.childCount"
+          :disabled="adjacentBlockDestination(picked, 1) === undefined"
           @click="perform(1)"
         >
           Move Down

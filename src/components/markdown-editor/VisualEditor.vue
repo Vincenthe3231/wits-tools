@@ -94,6 +94,11 @@ function slashKey(event: KeyboardEvent) {
   }
 
   const items = choices.value;
+  // Dismiss the bare slash menu and let the editor handle Enter normally.
+  if (event.key === "Enter" && slash.value.query === "") {
+    commands.dismiss();
+    return false;
+  }
   if (event.key === "Escape") {
     commands.dismiss();
   } else if (items.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -153,7 +158,7 @@ function prepare(markdown: string): VisualIssue | undefined {
     onUpdate: () => emit("edited"),
     onTransaction: ({ editor: current, transaction }) => {
       if (current === editor.value) {
-        commands.update(transaction);
+        if (!props.locked && !composing.value) commands.update(transaction, current.view.hasFocus());
         refresh();
       }
     },

@@ -30,16 +30,37 @@ export function useSlashTrigger<T extends { label: string }>(actions: () => read
     activeOption.value = 0;
   }
 
-  // Follow the live trigger through edits and dismiss it when Space is inserted or the caret leaves.
-  function update(transaction: Transaction) {
+  // Recognize a command when the caret returns to an existing slash line.
+  function reopen(transaction: Transaction, focused: boolean) {
+    const { $head, empty } = transaction.selection;
+    // Backspace can return to the slash by joining an empty line into its paragraph.
+    const removedContent = transaction.doc.content.size < transaction.before.content.size;
+    if ((transaction.docChanged ? !removedContent : !transaction.selectionSet) || !empty ||
+        !$head.parent.isTextblock || $head.parent.type.spec.code) return;
+    for (let depth = 1; depth <= $head.depth; depth += 1) {
+      if ($head.node(depth).type.spec.tableRole === "table") return;
+    }
+    const text = $head.parent.textContent;
+    if (!/^\/[\p{L}\p{N}-]*$/u.test(text) || $head.parentOffset !== $head.parent.content.size) return;
+    start($head.start());
+    trigger.value = { from: $head.start(), to: $head.pos, query: text.slice(1) };
+    suspended.value = !focused;
+  }
+
+  // Follow edits and switch commands when the caret moves to another slash line.
+  function update(transaction: Transaction, focused = true) {
     const range = trigger.value;
     if (!range) {
+      reopen(transaction, focused);
       return;
     }
     const mapped = transaction.mapping.mapResult(range.from, 1);
     if (suspended.value) {
       const to = transaction.mapping.map(range.to, -1);
-      if (mapped.deleted || !matches(transaction, mapped.pos, to, range.query)) dismiss();
+      if (mapped.deleted || !matches(transaction, mapped.pos, to, range.query)) {
+        dismiss();
+        reopen(transaction, focused);
+      }
       else trigger.value = { ...range, from: mapped.pos, to };
       return;
     }
@@ -59,6 +80,7 @@ export function useSlashTrigger<T extends { label: string }>(actions: () => read
       /[ \n]/.test(text)
     ) {
       dismiss();
+      reopen(transaction, focused);
       return;
     }
     const query = text.slice(1);

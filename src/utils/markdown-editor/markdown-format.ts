@@ -7,6 +7,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { Marked } from "marked";
 
 import { VisualImage } from "./visual-image";
+import { HeadingSections } from "./heading-sections";
 
 const lexer = new Marked({ gfm: true });
 
@@ -102,6 +103,7 @@ export function markdownExtensions() {
     VisualTaskItem.configure({ nested: true, HTMLAttributes: { "data-type": "taskItem" } }),
     VisualImage,
     Markdown,
+    HeadingSections,
   ];
 }
 

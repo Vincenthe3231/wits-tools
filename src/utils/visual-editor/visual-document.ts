@@ -2,14 +2,17 @@
 import { Extension, Node, type JSONContent, type NodeViewRenderer } from "@tiptap/core";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
-import { Fragment, type Node as DocumentNode, type Schema } from "@tiptap/pm/model";
-import { goToNextCell, tableEditing, tableNodes } from "@tiptap/pm/tables";
+import { Fragment, type Node as DocumentNode, type ResolvedPos, type Schema } from "@tiptap/pm/model";
+import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { CellSelection, goToNextCell, tableEditing, tableNodes } from "@tiptap/pm/tables";
 import StarterKit from "@tiptap/starter-kit";
 
 import { EditorFailure } from "../../api/markdown-editor";
 import type { VisualDocument } from "../../api/visual-editor";
 import { boardId, validBoardObjects } from "./board";
-import type { BlockValidator } from "../markdown-editor/visual-blocks";
+import { editBlock } from "../markdown-editor/editor-block-actions";
+import { activeBlock, type Block, type BlockValidator } from "../markdown-editor/visual-blocks";
+import { HeadingSections } from "../markdown-editor/heading-sections";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -41,8 +44,23 @@ const tableExtensions = Object.entries(specs).map(([name, spec]) => Node.create(
   parseHTML: () => spec.parseDOM ?? [],
   renderHTML: ({ node }) => spec.toDOM!(node),
 }));
+
+// Find an adjacent table without treating a cell's internal paragraph as the table itself.
+function adjacentTable(position: ResolvedPos, direction: -1 | 1): Block | undefined {
+  const node = direction < 0 ? position.nodeBefore : position.nodeAfter;
+  if (node?.type.spec.tableRole !== "table") return undefined;
+  return {
+    node,
+    parent: position.parent,
+    index: position.index() - Number(direction < 0),
+    pos: position.pos - (direction < 0 ? node.nodeSize : 0),
+  };
+}
+
 const TableEditing = Extension.create({
   name: "visualTables",
+  // Handle whole-table shortcuts before the generic selection and cell delete handlers.
+  priority: 110,
   extendNodeSchema: (extension) => {
     const spec = specs[extension.name as keyof typeof specs];
     return spec ? { tableRole: spec.tableRole } : {};
@@ -50,7 +68,31 @@ const TableEditing = Extension.create({
   addProseMirrorPlugins: () => [tableEditing()],
   addKeyboardShortcuts() {
     const move = (direction: -1 | 1) => goToNextCell(direction)(this.editor.state, this.editor.view.dispatch);
-    return { Tab: () => move(1), "Shift-Tab": () => move(-1) };
+
+    // Leave partial cell selections and ordinary text editing to the existing key handlers.
+    const remove = (direction: -1 | 1) => {
+      const { selection } = this.editor.state;
+      const { $from } = selection;
+      let table: Block | undefined;
+      if (selection instanceof CellSelection && selection.isRowSelection() && selection.isColSelection()) {
+        table = activeBlock(selection.$anchorCell);
+      } else if (selection instanceof NodeSelection) {
+        table = adjacentTable($from, 1);
+      } else if (selection instanceof TextSelection && selection.empty && $from.depth &&
+          $from.parent.type.name === "paragraph" && !$from.parent.content.size) {
+        const boundary = direction < 0 ? $from.before() : $from.after();
+        table = adjacentTable($from.doc.resolve(boundary), direction);
+      }
+      return table?.node.type.spec.tableRole === "table" &&
+        editBlock(this.editor, table, "delete", validateVisualBlocks) === undefined;
+    };
+
+    return {
+      Tab: () => move(1),
+      "Shift-Tab": () => move(-1),
+      Backspace: () => remove(-1),
+      Delete: () => remove(1),
+    };
   },
 });
 
@@ -103,6 +145,7 @@ export const visualExtensions = (openBoard?: (id: string) => void, preview?: Nod
   TaskItem.configure({ nested: true }),
   ...tableExtensions,
   TableEditing,
+  HeadingSections,
   DocumentImage,
   BoardBlock.configure(openBoard ? { openBoard, preview } : {}),
 ];

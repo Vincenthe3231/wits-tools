@@ -1,10 +1,12 @@
 /** Provides pointer and keyboard controls for editing and moving Visual blocks. */
-import type { Editor } from "@tiptap/vue-3";
+import type { Editor } from "@tiptap/core";
 import type { Node, ResolvedPos } from "@tiptap/pm/model";
 
 import {
   activeBlock,
+  acceptsBlockMove,
   blockActions,
+  blockMoveRange,
   commitBlocks,
   makeBlock,
   moveBlock,
@@ -13,17 +15,18 @@ import {
   type BlockAction,
   type BlockValidator,
 } from "./visual-blocks";
+import { headingSection } from "./heading-sections";
 
 // Resolve all schema-admissible insertion boundaries, including nested containers.
 export function blockDestinations(editor: Editor, block: Block) {
   const destinations: { pos: number; label: string }[] = [];
-  const end = block.pos + block.node.nodeSize;
+  const { end, content } = blockMoveRange(block);
 
   function visit($parent: ResolvedPos) {
     const parent = $parent.parent;
     let pos = $parent.start();
     for (let index = 0; index <= parent.childCount; index += 1) {
-      if ((pos < block.pos || pos > end) && parent.canReplaceWith(index, index, block.node.type)) {
+      if ((pos < block.pos || pos > end) && acceptsBlockMove(editor, block, editor.state.doc.resolve(pos), content)) {
         const next = parent.maybeChild(index);
         const container = $parent.depth ? parent.type.name : "document";
         destinations.push({
@@ -101,18 +104,33 @@ export function editBlock(
 
 // Use the same move operation for neighboring blocks and the destination picker.
 export function moveAdjacent(editor: Editor, block: Block, direction: -1 | 1, validate?: BlockValidator) {
-  if (direction === -1 && block.index > 0) {
-    return moveBlock(editor, block, block.pos - block.parent.child(block.index - 1).nodeSize, validate);
+  const target = adjacentBlockDestination(block, direction);
+  return target === undefined ? "There is no block in that direction." : moveBlock(editor, block, target, validate);
+}
+
+// Move headings past peer sections rather than between their child blocks.
+export function adjacentBlockDestination(block: Block, direction: -1 | 1) {
+  const { parent, node, index, pos } = block;
+  const isHeading = node.type.name === "heading";
+  if (direction < 0) {
+    let start = pos;
+    for (let i = index - 1; i >= 0; i -= 1) {
+      const previous = parent.child(i);
+      start -= previous.nodeSize;
+      if (!isHeading) return start;
+      if (previous.type.name === "heading" && previous.attrs.level <= node.attrs.level) {
+        return previous.attrs.level === node.attrs.level ? start : undefined;
+      }
+    }
+    return undefined;
   }
-  if (direction === 1 && block.index + 1 < block.parent.childCount) {
-    return moveBlock(
-      editor,
-      block,
-      block.pos + block.node.nodeSize + block.parent.child(block.index + 1).nodeSize,
-      validate,
-    );
+  const { end, endIndex } = headingSection(parent, index, pos);
+  const next = parent.maybeChild(endIndex);
+  if (!next) return undefined;
+  if (!isHeading) return end + next.nodeSize;
+  if (next.type.name === "heading" && next.attrs.level === node.attrs.level) {
+    return headingSection(parent, endIndex, end).end;
   }
-  return "There is no block in that direction.";
 }
 
 // Translate a pointer position into the nearest movable block.

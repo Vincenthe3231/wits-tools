@@ -5,6 +5,8 @@ import { Fragment, Slice, type Node, type ResolvedPos } from "@tiptap/pm/model";
 import { Selection, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 
+import { headingFoldsKey, headingSection } from "./heading-sections";
+
 // Use a common catalog so slash insertion and block conversion offer the same types.
 export const blockActions = [
   { label: "Paragraph", type: "paragraph" },
@@ -83,7 +85,7 @@ export function makeBlock(
 }
 
 // Use an exact replacement so the fitter cannot silently reshape the requested edit.
-export function replaceBlocks(tr: Transaction, from: number, to: number, node?: Node) {
+export function replaceBlocks(tr: Transaction, from: number, to: number, node?: Node | Fragment) {
   return !tr.maybeStep(
     new ReplaceStep(from, to, node ? new Slice(Fragment.from(node), 0, 0) : Slice.empty),
   ).failed;
@@ -126,27 +128,38 @@ export function commitBlocks(
   }
 }
 
+// Move a heading and its sibling range without absorbing content at the destination.
+export function blockMoveRange(block: Block) {
+  const { end, endIndex } = headingSection(block.parent, block.index, block.pos);
+  const children = Array.from({ length: endIndex - block.index }, (_, index) => block.parent.child(block.index + index));
+  return { end, content: Fragment.fromArray(children) };
+}
+
+export function acceptsBlockMove(editor: Editor, block: Block, target: ResolvedPos, content: Fragment) {
+  if (headingFoldsKey.getState(editor.state)?.hidden.some(({ from, to }) => target.pos >= from && target.pos < to)) {
+    return false;
+  }
+  const next = target.nodeAfter;
+  if (block.node.type.name === "heading" && next &&
+      (next.type.name !== "heading" || next.attrs.level > block.node.attrs.level)) return false;
+  return target.parent.canReplace(target.index(), target.index(), content);
+}
+
 // Move a subtree as a unit. Remove empty list or quote wrappers when moving their only child.
 export function moveBlock(editor: Editor, source: Block, destination: number, validate?: BlockValidator): string | undefined {
   const { doc, tr } = editor.state;
-  const end = source.pos + source.node.nodeSize;
+  const { end, content } = blockMoveRange(source);
   if (destination >= source.pos && destination <= end) {
     return "Choose a different destination.";
   }
 
   const $destination = doc.resolve(destination);
-  if (
-    !$destination.parent.canReplaceWith(
-      $destination.index(),
-      $destination.index(),
-      source.node.type,
-    )
-  ) {
+  if (!acceptsBlockMove(editor, source, $destination, content)) {
     return "This container cannot hold that block.";
   }
 
   // Insert first so the source container can retain required children during a sibling move.
-  if (!replaceBlocks(tr, destination, destination, source.node)) {
+  if (!replaceBlocks(tr, destination, destination, content)) {
     return "This container cannot hold that block.";
   }
   let from = tr.mapping.map(source.pos, 1);
@@ -165,5 +178,7 @@ export function moveBlock(editor: Editor, source: Block, destination: number, va
   if (!replaceBlocks(tr, from, to)) {
     return "Moving this block would leave its original container invalid.";
   }
-  return commitBlocks(editor, tr, tr.mapping.slice(1).map(inserted, -1) + 1, validate);
+  const movedStart = tr.mapping.slice(1).map(inserted, -1);
+  tr.setMeta("headingSectionMove", { from: source.pos, to: end, inserted: movedStart });
+  return commitBlocks(editor, tr, movedStart + 1, validate);
 }

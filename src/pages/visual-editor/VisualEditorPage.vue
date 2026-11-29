@@ -165,7 +165,7 @@ function replaceContent(content: JSONContent) {
     onTransaction: ({ editor: current, transaction: update }) => {
       if (current !== editor.value) return;
       transaction.value += 1;
-      commands.update(update);
+      if (!locked.value && !composing.value) commands.update(update, current.view.hasFocus());
       if (update.docChanged) gutterTarget.value = undefined;
       refreshCaret();
     },
@@ -315,6 +315,11 @@ function runBlock(item: (typeof blockCommands)[number]) {
 function slashKey(event: KeyboardEvent) {
   if ((!slash.value && !gutterTarget.value) || event.isComposing || editor.value?.view.composing) return false;
   const count = menuChoices.value.length;
+  // Keep the slash in the document and let the editor create the next line.
+  if (event.key === "Enter" && slash.value?.query === "") {
+    commands.dismiss();
+    return false;
+  }
   if (event.key === "Escape") {
     commands.dismiss();
     if (gutterTarget.value) {
