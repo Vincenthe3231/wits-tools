@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
 
 import { EditorFailure, markdownEditor } from "../../api/markdown-editor";
+import AppTabList from "../../components/AppTabList.vue";
 import NavigationTransition from "../../components/NavigationTransition.vue";
 import SourceEditor from "../../components/markdown-editor/SourceEditor.vue";
 import VisualEditor from "../../components/markdown-editor/VisualEditor.vue";
@@ -350,7 +351,7 @@ defineExpose({
         </button>
       </div>
 
-      <div class="mode-switch" role="group" aria-label="Editing mode">
+      <AppTabList class="flex-wrap" role="group" aria-label="Editing mode">
         <button
           type="button"
           :disabled="working"
@@ -368,7 +369,7 @@ defineExpose({
         >
           Formatted
         </button>
-      </div>
+      </AppTabList>
     </header>
 
     <div v-if="error || recoveryError || visualReason || !nativeApp" class="workspace-notices">
@@ -483,8 +484,7 @@ defineExpose({
   color: var(--text-muted);
 }
 
-.workspace-actions,
-.mode-switch {
+.workspace-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;

@@ -25,11 +25,17 @@
   gap: 8px;
 }
 
-.browser-tab-list {
-  gap: 4px;
+.browser-tab-scroll {
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
-  min-width: 0;
+}
+
+/* Give the tabs their minimum content width and clip the thumb's overshoot. */
+.browser-tab-list {
+  --tab-indicator-fill: var(--surface-editor);
+  min-width: min-content;
+  overflow: clip;
 }
 
 .browser-tab-item {
@@ -39,11 +45,6 @@
   border-radius: 12px;
   align-items: center;
   padding-inline: 4px;
-}
-
-.browser-tab-item.is-active {
-  background: var(--surface-editor);
-  box-shadow: inset 0 -2px var(--accent-strong);
 }
 
 .browser-tab,
@@ -118,6 +119,11 @@
 .browser-tab-close:hover,
 .browser-button:hover:not(:disabled) {
   background: var(--surface-selected);
+}
+
+/* Let the shared thumb show through the selected label and its close-button area. */
+.browser-tab[aria-selected="true"]:hover {
+  background: transparent;
 }
 
 .browser-button:disabled,

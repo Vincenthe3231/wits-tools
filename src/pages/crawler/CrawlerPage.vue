@@ -1,9 +1,10 @@
 <!-- Hosts the crawler and media views inside the existing dashboard shell. -->
 <script setup lang="ts">
-import { TabsContent, TabsIndicator, TabsList, TabsRoot, TabsTrigger } from "reka-ui";
+import { TabsContent, TabsList, TabsRoot, TabsTrigger } from "reka-ui";
 import { ref } from "vue";
 
 import { useActiveToolCard } from "../../composables/use-active-tool-card";
+import AppTabList from "../../components/AppTabList.vue";
 import CrawlView from "../../components/crawler/CrawlView.vue";
 import MediaDownloadsView from "../../components/crawler/MediaDownloadsView.vue";
 import { useCrawlerJobs } from "../../composables/crawler/use-crawler-jobs";
@@ -28,10 +29,11 @@ const { native, refreshError } = workspace;
       @update:model-value="clearActiveCard"
     >
       <!-- Keep both views keyboard accessible and let one indicator follow the selected tab. -->
-      <TabsList class="crawler-tabs" aria-label="Crawler views">
-        <TabsTrigger value="crawl">Crawl</TabsTrigger>
-        <TabsTrigger value="media">Media Downloads</TabsTrigger>
-        <TabsIndicator class="crawler-tabs-thumb" aria-hidden="true" />
+      <TabsList as-child>
+        <AppTabList class="crawler-tabs" aria-label="Crawler views">
+          <TabsTrigger value="crawl">Crawl</TabsTrigger>
+          <TabsTrigger value="media">Media Downloads</TabsTrigger>
+        </AppTabList>
       </TabsList>
 
       <p v-if="!native" class="crawler-notice">

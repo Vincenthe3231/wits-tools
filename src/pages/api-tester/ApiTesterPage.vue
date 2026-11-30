@@ -3,6 +3,7 @@
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from "reka-ui";
 import { computed, nextTick, reactive, ref, shallowRef } from "vue";
 
+import AppTabList from "../../components/AppTabList.vue";
 import Badge from "../../components/ui/Badge.vue";
 import Card from "../../components/ui/Card.vue";
 import CardHeader from "../../components/ui/CardHeader.vue";
@@ -236,12 +237,14 @@ async function send() {
             </div>
           </ToolFieldCard>
 
-          <!-- Use the installed tabs to keep headers, raw body, and optional checks easy to reach. -->
+          <!-- Keep the request editors accessible through the shared tab strip. -->
           <TabsRoot v-model="requestTab">
-            <TabsList class="tabs" aria-label="Request options">
-              <TabsTrigger value="headers" type="button">Headers</TabsTrigger>
-              <TabsTrigger value="body" type="button">Body</TabsTrigger>
-              <TabsTrigger value="checks" type="button">Checks</TabsTrigger>
+            <TabsList as-child>
+              <AppTabList class="api-tabs flex-wrap" aria-label="Request options">
+                <TabsTrigger value="headers">Headers</TabsTrigger>
+                <TabsTrigger value="body">Body</TabsTrigger>
+                <TabsTrigger value="checks">Checks</TabsTrigger>
+              </AppTabList>
             </TabsList>
             <TabsContent value="headers" class="tab-panel">
               <ToolFieldCard
@@ -400,12 +403,14 @@ async function send() {
             <p class="response-target code muted">{{ result.method }} {{ result.url }}</p>
           </ToolFieldCard>
           <TabsRoot v-model="responseTab">
-            <TabsList class="tabs" aria-label="Response details">
-              <TabsTrigger value="body" type="button">Body</TabsTrigger>
-              <TabsTrigger value="headers" type="button">Headers</TabsTrigger>
-              <TabsTrigger v-if="result.checks.length" value="checks" type="button">
-                Check results ({{ result.checks.filter((check) => check.passed).length }}/{{ result.checks.length }})
-              </TabsTrigger>
+            <TabsList as-child>
+              <AppTabList class="api-tabs flex-wrap" aria-label="Response details">
+                <TabsTrigger value="body">Body</TabsTrigger>
+                <TabsTrigger value="headers">Headers</TabsTrigger>
+                <TabsTrigger v-if="result.checks.length" value="checks">
+                  Check results ({{ result.checks.filter((check) => check.passed).length }}/{{ result.checks.length }})
+                </TabsTrigger>
+              </AppTabList>
             </TabsList>
             <TabsContent value="body" class="tab-panel">
               <ToolFieldCard
@@ -414,10 +419,10 @@ async function send() {
               >
                 <!-- Offer an indented text view and an expandable table for complete JSON. -->
                 <div v-if="result.response.body.kind === 'text'" class="response-body-actions">
-                  <div role="group" aria-label="Response body view">
+                  <AppTabList role="group" aria-label="Response body view">
                     <button type="button" :aria-pressed="bodyView === 'raw'" @click="bodyView = 'raw'">Raw</button>
                     <button type="button" :aria-pressed="bodyView === 'table'" @click="bodyView = 'table'">Table</button>
-                  </div>
+                  </AppTabList>
                   <button
                     type="button"
                     class="secondary-action"
@@ -630,19 +635,11 @@ input, select, textarea {
   font-size: 0.875rem;
 }
 
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
+/* Use the request and response panel's toolbar surface behind the tab strip. */
+.api-tabs {
   padding: 0.25rem;
   border-radius: 0.35rem;
   background: var(--surface-toolbar);
-}
-
-.tabs [aria-selected="true"] {
-  border-bottom: 2px solid var(--accent-strong);
-  background: var(--surface-selected);
-  color: var(--text-primary);
 }
 
 /* Preserve Reka's hidden state while laying out the active panel. */

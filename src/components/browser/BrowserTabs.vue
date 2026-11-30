@@ -3,6 +3,7 @@
 import { nextTick, ref } from "vue";
 
 import type { BrowserTab } from "../../api/browser";
+import AppTabList from "../AppTabList.vue";
 
 const props = defineProps<{
   tabs: BrowserTab[];
@@ -43,38 +44,41 @@ function label(tab: BrowserTab) {
 </script>
 
 <template>
-  <div class="browser-tab-strip">
-    <div ref="strip" class="browser-tab-list" role="tablist" aria-label="Browser tabs">
-      <div
-        v-for="tab in tabs"
-        :key="tab.id"
-        class="browser-tab-item"
-        :class="{ 'is-active': tab.id === active }"
-        role="presentation"
-      >
-        <button
-          :id="`browser-tab-${tab.id}`"
-          class="browser-tab"
-          type="button"
-          role="tab"
-          :aria-selected="tab.id === active"
-          :tabindex="tab.id === active ? 0 : -1"
-          aria-controls="browser-page"
-          :title="label(tab)"
-          @click="emit('select', tab.id)"
-          @keydown="move($event, tab.id)"
+  <div ref="strip" class="browser-tab-strip">
+    <!-- Let the tab row clip the animation inside the independently scrollable strip. -->
+    <div class="browser-tab-scroll">
+      <AppTabList class="browser-tab-list" role="tablist" aria-label="Browser tabs">
+        <div
+          v-for="tab in tabs"
+          :key="tab.id"
+          class="browser-tab-item"
+          :data-tab-selected="tab.id === active"
+          role="presentation"
         >
-          <span>{{ label(tab) }}</span>
-        </button>
-        <button
-          class="browser-tab-close"
-          type="button"
-          :aria-label="`Close tab, ${label(tab)}`"
-          :title="`Close tab, ${label(tab)}`"
-          :disabled="pending"
-          @click="emit('close', tab.id)"
-        >×</button>
-      </div>
+          <button
+            :id="`browser-tab-${tab.id}`"
+            class="browser-tab"
+            type="button"
+            role="tab"
+            :aria-selected="tab.id === active"
+            :tabindex="tab.id === active ? 0 : -1"
+            aria-controls="browser-page"
+            :title="label(tab)"
+            @click="emit('select', tab.id)"
+            @keydown="move($event, tab.id)"
+          >
+            <span>{{ label(tab) }}</span>
+          </button>
+          <button
+            class="browser-tab-close"
+            type="button"
+            :aria-label="`Close tab, ${label(tab)}`"
+            :title="`Close tab, ${label(tab)}`"
+            :disabled="pending"
+            @click="emit('close', tab.id)"
+          >×</button>
+        </div>
+      </AppTabList>
     </div>
     <button class="browser-button browser-new-tab" type="button" aria-label="New tab" title="New tab" :disabled="pending" @click="emit('create')">+</button>
   </div>
