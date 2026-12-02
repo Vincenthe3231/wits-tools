@@ -3,10 +3,10 @@
 import { computed, onActivated, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { isTauri } from "@tauri-apps/api/core";
-import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
+import { DropdownMenuItem } from "reka-ui";
 
+import AppActionMenu from "../../components/AppActionMenu.vue";
 import EditorDocumentList from "../../components/editor/EditorDocumentList.vue";
-import EditorLibrarySearch from "../../components/editor/EditorLibrarySearch.vue";
 import WorkspaceIcon from "../../components/ui/WorkspaceIcon.vue";
 import type { EditorShortcut } from "../../composables/editor/use-editor-library";
 import { isVisualDocument } from "../../utils/editor/document-labels";
@@ -26,8 +26,6 @@ const props = defineProps<{
   remove: (path: string) => void;
 }>();
 
-// Keep the query when navigating between Home and a document.
-const query = defineModel<string>("query", { required: true });
 const layout = ref<"list" | "grid">("list");
 const native = isTauri();
 const page = ref<HTMLElement>();
@@ -47,44 +45,29 @@ const resumeActions = computed(() => ([
 }));
 // Put focus on the page when returning from a document, including a cancelled picker.
 onActivated(() => page.value?.focus({ preventScroll: true }));
-const filtered = computed(() => {
-  const words = query.value.toLowerCase().trim().split(/\s+/);
-  return recent.value.filter((entry) => {
-    const format = isVisualDocument(entry.name) ? "Visual" : "Markdown";
-    const searchable = `${entry.name} ${entry.folder} ${format}`.toLowerCase();
-    return words.every((word) => searchable.includes(word));
-  });
-});
 </script>
 
 <template>
   <main ref="page" class="editor-home" tabindex="-1">
-    <!-- Keep document search between file creation and the resume shortcuts. -->
+    <!-- Group file creation and opening separately from resuming work. -->
     <header class="editor-home-heading"><h1>Home</h1></header>
     <div class="editor-home-actions">
       <div class="editor-action-group" role="group" aria-label="File actions">
-        <DropdownMenuRoot>
-          <DropdownMenuTrigger class="editor-home-action editor-home-action-primary">
-            <WorkspaceIcon name="new-document" />
-            <strong>New</strong>
-            <WorkspaceIcon name="chevron" />
-          </DropdownMenuTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuContent class="editor-menu" align="start" :side-offset="5">
-              <DropdownMenuItem class="editor-menu-item" @select="enterMarkdown('new')">
-                Markdown Editor
-              </DropdownMenuItem>
-              <DropdownMenuItem class="editor-menu-item" @select="enterVisual()">
-                Visual Editor
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenuPortal>
-        </DropdownMenuRoot>
+        <AppActionMenu align="start">
+          <template #trigger>
+            <button class="editor-home-action editor-home-action-primary app-action-menu-trigger" type="button">
+              <WorkspaceIcon name="new-document" />
+              <strong>New file</strong>
+              <span class="app-dropdown-chevron motion-safe:transition-transform motion-safe:duration-(--motion-sweep) motion-safe:ease-sweep" aria-hidden="true" />
+            </button>
+          </template>
+          <DropdownMenuItem class="app-dropdown-item" @select="enterMarkdown('new')">Markdown Editor</DropdownMenuItem>
+          <DropdownMenuItem class="app-dropdown-item" @select="enterVisual()">Visual Editor</DropdownMenuItem>
+        </AppActionMenu>
         <button class="editor-home-action" type="button" :disabled="!native || pickingDocument" @click="openDocument()">
           <WorkspaceIcon name="folder" /><strong>Open file</strong>
         </button>
       </div>
-      <EditorLibrarySearch v-model="query" />
       <div v-if="resumeActions.length" class="editor-action-group" role="group" aria-label="Resume editing">
         <component
           :is="path ? 'button' : RouterLink"
@@ -118,18 +101,18 @@ const filtered = computed(() => {
       </div>
       <p v-if="storageError" class="text-status-warning-text" role="status">Document shortcuts could not be saved.</p>
       <EditorDocumentList
-        v-if="layout === 'list' || filtered.length"
-        :entries="filtered"
+        v-if="layout === 'list' || recent.length"
+        :entries="recent"
         :layout="layout"
         @open="(path) => openDocument(path)"
         @locate="(path) => openDocument(undefined, path)"
         @pin="togglePin"
         @remove="remove"
       />
-      <div v-if="!filtered.length" class="editor-home-empty" role="status">
-        <WorkspaceIcon :name="query.trim() ? 'search' : 'document'" />
-        <strong>{{ query.trim() ? "No matching documents" : "No recent documents" }}</strong>
-        <span>{{ query.trim() ? "Try a different name or folder." : "Create a document or open a file to get started." }}</span>
+      <div v-if="!recent.length" class="editor-home-empty" role="status">
+        <WorkspaceIcon name="document" />
+        <strong>No recent documents</strong>
+        <span>Create a document or open a file to get started.</span>
       </div>
     </section>
   </main>

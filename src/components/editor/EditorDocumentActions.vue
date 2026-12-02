@@ -2,14 +2,16 @@
 <script setup lang="ts">
 import { isTauri } from "@tauri-apps/api/core";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
+import { DropdownMenuItem, TooltipContent, TooltipPortal, TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
 
+import AppActionMenu from "../AppActionMenu.vue";
 import type { EditorShortcut } from "../../composables/editor/use-editor-library";
 import { notify } from "../../composables/use-notifications";
+import { documentIcon } from "../../utils/editor/document-labels";
 import WorkspaceIcon from "../ui/WorkspaceIcon.vue";
 
-const props = defineProps<{ entry: EditorShortcut }>();
-const emit = defineEmits<{ locate: [path: string]; pin: [path: string]; remove: [path: string] }>();
+const props = defineProps<{ entry: EditorShortcut; compact?: boolean }>();
+const emit = defineEmits<{ open: [path: string]; locate: [path: string]; pin: [path: string]; remove: [path: string] }>();
 const native = isTauri();
 
 // Reveal the actual file and copy the same display path the library shows.
@@ -32,28 +34,39 @@ async function copyPath() {
 </script>
 
 <template>
-  <DropdownMenuRoot>
-    <DropdownMenuTrigger class="editor-shortcut-menu" :aria-label="`Actions for ${entry.name}`">
-      <WorkspaceIcon name="more" />
-    </DropdownMenuTrigger>
-    <DropdownMenuPortal>
-      <DropdownMenuContent class="editor-menu" align="end" :side-offset="5">
-        <DropdownMenuItem v-if="native && !entry.missing" class="editor-menu-item" @select="revealFile">
+  <!-- In the rail one icon keeps both the pinned document and its commands reachable. -->
+  <TooltipProvider :delay-duration="240">
+    <TooltipRoot :disabled="!compact">
+      <AppActionMenu>
+        <template #trigger>
+          <TooltipTrigger as-child>
+            <button class="editor-shortcut-menu" type="button" :aria-label="`Actions for ${entry.name}`">
+              <WorkspaceIcon :name="compact ? documentIcon(entry.name) : 'more'" />
+            </button>
+          </TooltipTrigger>
+        </template>
+        <DropdownMenuItem v-if="compact && !entry.missing" class="app-dropdown-item" @select="emit('open', entry.path)">
+          Open file
+        </DropdownMenuItem>
+        <DropdownMenuItem v-if="native && !entry.missing" class="app-dropdown-item" @select="revealFile">
           Open in File Explorer
         </DropdownMenuItem>
-        <DropdownMenuItem class="editor-menu-item" @select="copyPath">
+        <DropdownMenuItem class="app-dropdown-item" @select="copyPath">
           Copy as path
         </DropdownMenuItem>
-        <DropdownMenuItem class="editor-menu-item" @select="emit('pin', entry.path)">
+        <DropdownMenuItem class="app-dropdown-item" @select="emit('pin', entry.path)">
           {{ entry.pinned ? "Unpin" : "Pin" }}
         </DropdownMenuItem>
-        <DropdownMenuItem v-if="entry.missing" class="editor-menu-item" @select="emit('locate', entry.path)">
+        <DropdownMenuItem v-if="entry.missing" class="app-dropdown-item" @select="emit('locate', entry.path)">
           Locate file
         </DropdownMenuItem>
-        <DropdownMenuItem class="editor-menu-item" @select="emit('remove', entry.path)">
+        <DropdownMenuItem class="app-dropdown-item" @select="emit('remove', entry.path)">
           Remove shortcut
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenuPortal>
-  </DropdownMenuRoot>
+      </AppActionMenu>
+      <TooltipPortal v-if="compact">
+        <TooltipContent class="workspace-sidebar-tooltip" side="right" :side-offset="5">{{ entry.name }}</TooltipContent>
+      </TooltipPortal>
+    </TooltipRoot>
+  </TooltipProvider>
 </template>

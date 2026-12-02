@@ -70,7 +70,7 @@ When the numeric entry permits values above the slider range, keep the exact val
 - Workspace and Editor sidebar entries use `--motion-sweep` and `--ease-sweep` for their selection and hover backgrounds.
 - `AppTabList` slides one selection indicator between tabs and resizes it to fit the active control. It uses the Tailwind theme tokens `--motion-switch-slide` (350 ms), `--ease-switch-slide`, and `--scale-switch-press` (1.2×). Reduced motion moves the indicator immediately, and forced colors show an outline on the selected control.
 
-- Shared navigation motion lives in `src/styles/navigation-motion.css`. Pages slide 24 px over 180 ms and in-tool panels slide 14 px over 140 ms. Dashboard and Source enter from the left. Markdown Editor and Visual enter from the right. The sidebar slides and fades over 160 ms on entry and 100 ms on exit. Menus and dialogs enter over 120 ms. Reduced motion disables these effects.
+- Shared navigation motion lives in `src/styles/navigation-motion.css`. Pages slide 24 px over 180 ms and in-tool panels slide 14 px over 140 ms. Dashboard and Source enter from the left. Markdown Editor and Visual enter from the right. Menus and dialogs enter over 120 ms. Reduced motion disables these effects.
 
 - The UI font stack is `"Segoe UI Variable", "Segoe UI", system-ui, sans-serif`. The shared `--font-code` token is `"Cascadia Mono", Consolas, monospace` and covers Source mode and code in Visual mode.
 - A 4 px caret head follows a damped spring. A slower spring stretches the fading trail up to 180 px behind it. Both modes use the settings in [caret-motion.ts](src/const/markdown-editor/caret-motion.ts).
@@ -85,9 +85,9 @@ When the numeric entry permits values above the slider range, keep the exact val
 
 ## Workspace backgrounds and cards
 
-- Dashboard and Editor Home use the same soft backdrop from `.workspace-home-shell` and the same translucent sidebar and semantic palette from `.workspace-shell`. Page styles own layout and spacing. Keep the sidebar brand icon and title plain, with the shared keyboard focus outline. [Workspace styles](src/styles/dashboard/workspace.css)
+- Editor Home uses the standard `.workspace-shell` background and sidebar surface shared by the tool pages. Dashboard adds `.workspace-home-shell` for its glass backdrop. Page styles own layout and spacing. [Workspace styles](src/styles/dashboard/workspace.css)
 - Use [BlurCard](src/components/ui/BlurCard.vue) for Dashboard's intro and linked tool cards. A translucent tint, fine rim, and 32 px backdrop blur let the Dashboard's soft color gradients show through the panes. Use primary text for contrast across the glass. Reduced transparency uses a solid toolbar surface, and forced colors use a system border and surface. Layout, corner radius, and shadow depth can follow the card's role.
-- Keep Editor Home search visible in the file action row and let it reflow with New, Open file, and the Resume shortcuts. The search and per-file menu triggers have 44 px targets and visible keyboard focus. [WCAG 2.2 focus and target size](https://www.w3.org/TR/WCAG22/)
+- The shared sidebar toggle switches between labeled navigation and visible icons with tooltips. Keep the current destination marked in both states. Editor Home groups Home and pinned documents above All tools and keeps pinned file commands reachable in the rail. The New file and document action menus share the dropdown surface and motion through [AppActionMenu](src/components/AppActionMenu.vue).
 
 ## Tool cards and badges
 

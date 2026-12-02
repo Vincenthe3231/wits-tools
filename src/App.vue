@@ -46,7 +46,6 @@ const { entries, storageError } = library;
 // Keep search on the dashboard and derive tool names from the shared catalog.
 const isDashboard = computed(() => route.name === "dashboard");
 const isEditorHome = computed(() => route.name === "editor");
-const editorQuery = ref("");
 const pinnedDocuments = computed(() => entries.value.filter((entry) => entry.pinned));
 const toolName = computed(() => {
   if (route.name === "markdown-editor") return "Markdown Editor";
@@ -57,12 +56,13 @@ const toolName = computed(() => {
 // Preserve the catalog filter while a tool is open.
 const toolQuery = ref("");
 // Keep navigation visible by default and give its toggle a stable focus target.
-const sidebarOpen = ref(true);
+const sidebarExpanded = ref(true);
 const sidebarToggle = ref<HTMLButtonElement>();
 
-// Move focus out of the sidebar when Escape dismisses it.
+// Move focus to the toolbar after a keyboard collapse.
 async function closeSidebar() {
-  sidebarOpen.value = false;
+  if (!sidebarExpanded.value) return;
+  sidebarExpanded.value = false;
   await nextTick();
   sidebarToggle.value?.focus();
 }
@@ -183,30 +183,28 @@ const closeError = useWindowClose(async () => {
     v-else
     class="workspace-shell"
     :class="{
-      'workspace-shell-collapsed': !sidebarOpen,
-      'workspace-home-shell': isDashboard || isEditorHome,
+      'workspace-sidebar-rail': !sidebarExpanded,
+      'workspace-home-shell': isDashboard,
       'editor-home-shell': isEditorHome,
     }"
   >
     <!-- The same navigation stays available as the user moves between tools. -->
-    <NavigationTransition kind="sidebar">
-      <WorkspaceSidebar
-        v-show="sidebarOpen"
-        id="workspace-sidebar"
-        :inert="!sidebarOpen"
-        :editor="isEditorHome"
-        @keydown.esc.stop="closeSidebar"
-      >
-        <EditorLibrarySidebar
-          v-if="isEditorHome"
-          :pinned="pinnedDocuments"
-          @open="(path) => openDocument(path)"
-          @locate="(path) => openDocument(undefined, path)"
-          @pin="library.togglePin"
-          @remove="library.remove"
-        />
-      </WorkspaceSidebar>
-    </NavigationTransition>
+    <WorkspaceSidebar
+      id="workspace-sidebar"
+      :compact="!sidebarExpanded"
+      :editor="isEditorHome"
+      @keydown.esc.stop="closeSidebar"
+    >
+      <EditorLibrarySidebar
+        v-if="isEditorHome"
+        :compact="!sidebarExpanded"
+        :pinned="pinnedDocuments"
+        @open="(path) => openDocument(path)"
+        @locate="(path) => openDocument(undefined, path)"
+        @pin="library.togglePin"
+        @remove="library.remove"
+      />
+    </WorkspaceSidebar>
 
     <div class="workspace-stage">
       <!-- The toolbar identifies the current view and keeps appearance controls within reach. -->
@@ -217,9 +215,9 @@ const closeError = useWindowClose(async () => {
           class="workspace-sidebar-toggle"
           type="button"
           aria-controls="workspace-sidebar"
-          :aria-expanded="sidebarOpen"
-          :aria-label="sidebarOpen ? 'Hide sidebar' : 'Show sidebar'"
-          @click="sidebarOpen = !sidebarOpen"
+          :aria-expanded="sidebarExpanded"
+          :aria-label="sidebarExpanded ? 'Collapse sidebar' : 'Expand sidebar'"
+          @click="sidebarExpanded = !sidebarExpanded"
         >
           <WorkspaceIcon name="sidebar" />
         </button>
@@ -250,8 +248,7 @@ const closeError = useWindowClose(async () => {
                 v-bind="isDashboard ? { query: toolQuery } : route.name === 'editor' ? {
                   entries, storageError, enterMarkdown, enterVisual, openDocument,
                   markdownResume: editor?.resumeDetails, visualResume: visual?.resumeDetails,
-                  pickingDocument, query: editorQuery,
-                  'onUpdate:query': (value: string) => editorQuery = value,
+                  pickingDocument,
                   togglePin: library.togglePin, remove: library.remove,
                 } : {}"
               />

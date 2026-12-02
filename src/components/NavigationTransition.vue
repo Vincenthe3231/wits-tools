@@ -2,7 +2,7 @@
 <script setup lang="ts">
 // Each surface uses the shared motion preset that matches how far it moves.
 defineProps<{
-  kind: "page" | "panel" | "sidebar" | "menu";
+  kind: "page" | "panel" | "menu";
   direction?: "left" | "right" | "up" | "down";
 }>();
 </script>

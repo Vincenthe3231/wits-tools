@@ -2,6 +2,7 @@
 
 /* Derive layered surfaces from the same colors used by the editor. */
 .workspace-shell {
+  --workspace-rail-width: 4.5rem;
   --workspace-glass: color-mix(in srgb, var(--surface-editor) 88%, transparent);
   --workspace-edge: color-mix(in srgb, var(--text-muted) 28%, transparent);
   --workspace-highlight: color-mix(in srgb, var(--text-on-accent) 36%, var(--surface-toolbar));
@@ -21,7 +22,7 @@
     var(--surface-editor);
 }
 
-/* Give both home routes the same soft color pools behind their foreground surfaces. */
+/* Give Dashboard's glass cards soft color pools to blur. */
 .workspace-home-shell {
   --workspace-glow: color-mix(in srgb, var(--surface-selected) 72%, var(--accent-strong));
   background:
@@ -85,10 +86,38 @@
   z-index: 2;
 }
 
-/* Release the sidebar's grid track so the active page can use the full width. */
-.workspace-shell.workspace-shell-collapsed {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
+/* Keep the navigation in place when labels collapse to their icons. */
+.workspace-sidebar-rail {
+  grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr);
+}
+
+.workspace-sidebar-rail .workspace-sidebar {
+  padding-inline: 0.55rem;
+}
+
+.workspace-sidebar-rail :is(.workspace-brand, .workspace-link) {
+  justify-content: center;
+}
+
+.workspace-sidebar-rail .workspace-brand > span {
+  display: none;
+}
+
+.workspace-sidebar-rail .workspace-link {
+  border-inline-end: 3px solid transparent;
+}
+
+/* Portal tooltips out of the rail so the sidebar cannot clip their labels. */
+.workspace-sidebar-tooltip {
+  z-index: 21;
+  max-width: min(16rem, calc(100vw - 1rem));
+  overflow-wrap: anywhere;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--text-muted);
+  border-radius: 0.4rem;
+  background: var(--surface-toolbar);
+  color: var(--text-primary);
+  font-size: 0.8rem;
 }
 
 /* Match the toolbar's other controls and keep search beside the toggle. */
@@ -150,14 +179,18 @@
     2px 4px 9px var(--workspace-shadow);
 }
 
-.workspace-navigation,
-.workspace-shortcuts {
+.workspace-navigation {
   display: grid;
+  align-content: start;
   gap: 0.45rem;
+  min-height: 0;
+  overflow: auto;
+  margin: -0.25rem;
+  padding: 0.25rem;
 }
 
 .workspace-link {
-  min-height: 2.65rem;
+  min-height: 2.75rem;
   padding: 0.45rem 0.55rem;
   border-inline-start: 3px solid transparent;
   border-radius: 0.65rem;
@@ -368,6 +401,12 @@
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .workspace-sidebar-rail .workspace-navigation .workspace-link {
+    flex: none;
+    width: 2.75rem;
   }
 
   .dashboard-emblem {
