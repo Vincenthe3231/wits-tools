@@ -159,6 +159,8 @@ export function useDocumentSession(
     try {
       materialize();
       if (!saveAs && documentKind.value === "FileBacked" && !dirty.value) {
+        // A repeated Save can retry clearing a snapshot after a recovery failure.
+        if (recoveryError.value) await queueRecovery();
         status.value = "Saved";
         return true;
       }
@@ -170,20 +172,23 @@ export function useDocumentSession(
         await recoveryQueue;
       }
       // Include image references from both modes so Save As can publish attachments.
+      const markdown = buffer.value;
       const storedPath = await markdownEditor.save(
-        buffer.value,
+        markdown,
         saveAs,
-        markdownImageSources(buffer.value),
+        markdownImageSources(markdown),
       );
       if (storedPath === null) {
         return false;
       }
       name.value = storedPath.replace(/^.*[\\/]/, "");
       modifiedAt.value ??= Date.now();
-      recordFile(storedPath, buffer.value);
+      recordFile(storedPath, markdown);
       documentKind.value = "FileBacked";
-      saved.value = buffer.value;
+      saved.value = markdown;
       externalChange.value = false;
+      // Clear the pre-save snapshot or write newer edits against the new file version.
+      await queueRecovery();
       notify({ severity: "success", title: "Document saved" });
 
       return true;

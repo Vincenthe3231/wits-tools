@@ -21,6 +21,24 @@
     var(--surface-editor);
 }
 
+/* Give both home routes the same soft color pools behind their foreground surfaces. */
+.workspace-home-shell {
+  --workspace-glow: color-mix(in srgb, var(--surface-selected) 72%, var(--accent-strong));
+  background:
+    radial-gradient(
+      ellipse at 71% 25%,
+      color-mix(in srgb, var(--workspace-glow) 80%, transparent),
+      transparent 47%
+    ),
+    radial-gradient(
+      ellipse at 31% 57%,
+      color-mix(in srgb, var(--surface-selected) 50%, transparent),
+      transparent 56%
+    ),
+    radial-gradient(ellipse at 43% 4%, var(--surface-toolbar), transparent 57%),
+    var(--surface-editor);
+}
+
 :root[data-appearance="dark"] .workspace-shell {
   --workspace-highlight: color-mix(in srgb, var(--text-primary) 11%, var(--surface-toolbar));
   --workspace-shadow: color-mix(in srgb, var(--surface-editor) 80%, black);
@@ -112,7 +130,12 @@
   font-weight: 700;
 }
 
-.brand-mark,
+/* Keep the sidebar brand plain while preserving the tool cards' icon treatment. */
+.workspace-brand > svg {
+  color: var(--accent-strong);
+  margin: 0.65rem;
+}
+
 .dashboard-tool-icon {
   display: grid;
   flex: none;
@@ -207,6 +230,8 @@
 }
 
 .dashboard-intro {
+  --blur-card-radius: 1.6rem;
+  --blur-card-shadow: 0 0.9rem 2.25rem var(--workspace-shadow);
   position: relative;
   isolation: isolate;
   display: flex;
@@ -215,17 +240,6 @@
   gap: 1rem;
   padding: clamp(1.35rem, 5vw, 4rem);
   overflow: hidden;
-  border: 1px solid var(--workspace-edge);
-  border-radius: 1.6rem;
-  background: linear-gradient(
-    125deg,
-    var(--workspace-glass),
-    color-mix(in srgb, var(--surface-toolbar) 65%, transparent)
-  );
-  backdrop-filter: blur(16px);
-  box-shadow:
-    inset 0 1px var(--workspace-highlight),
-    0 0.9rem 2.25rem var(--workspace-shadow);
 }
 
 .dashboard-intro h1 {
@@ -237,7 +251,6 @@
 
 .dashboard-intro p,
 .dashboard-tool-description {
-  color: var(--text-muted);
   line-height: 1.5;
 }
 
@@ -306,12 +319,6 @@
   align-items: center;
   gap: 0.85rem;
   padding: 0.85rem;
-  border: 1px solid var(--workspace-edge);
-  border-radius: 1rem;
-  background: var(--workspace-glass);
-  box-shadow:
-    inset 0 1px var(--workspace-highlight),
-    0 0.4rem 1.1rem var(--workspace-shadow);
   transition: transform 140ms ease-out;
 }
 
@@ -382,7 +389,6 @@
 @media (forced-colors: active) {
   .workspace-link[aria-current],
   .dashboard-primary,
-  .dashboard-tool,
   .workspace-search {
     border: 1px solid ButtonText;
   }

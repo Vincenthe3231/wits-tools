@@ -83,6 +83,12 @@ When the numeric entry permits values above the slider range, keep the exact val
 3. Use `--text-primary` on `--surface-selected`. In the light theme, `--text-muted` on that fill is only 3.88:1. Use an indicator and an accessible pressed or selected state alongside the fill when a control represents the active choice.
 4. Check ordinary text for at least 4.5:1 contrast and essential visual indicators for at least 3:1 against adjacent colors. Check each theme and the relevant state, including keyboard focus. Update this document alongside the stylesheet when a shared token changes. [WCAG text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [WCAG non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
 
+## Workspace backgrounds and cards
+
+- Dashboard and Editor Home use the same soft backdrop from `.workspace-home-shell` and the same translucent sidebar and semantic palette from `.workspace-shell`. Page styles own layout and spacing. Keep the sidebar brand icon and title plain, with the shared keyboard focus outline. [Workspace styles](src/styles/dashboard/workspace.css)
+- Use [BlurCard](src/components/ui/BlurCard.vue) for Dashboard's intro and linked tool cards. A translucent tint, fine rim, and 32 px backdrop blur let the Dashboard's soft color gradients show through the panes. Use primary text for contrast across the glass. Reduced transparency uses a solid toolbar surface, and forced colors use a system border and surface. Layout, corner radius, and shadow depth can follow the card's role.
+- Keep Editor Home search visible in the file action row and let it reflow with New, Open file, and the Resume shortcuts. The search and per-file menu triggers have 44 px targets and visible keyboard focus. [WCAG 2.2 focus and target size](https://www.w3.org/TR/WCAG22/)
+
 ## Tool cards and badges
 
 API Tester and Crawler share the card styles in [tool-cards.css](src/styles/tool-cards.css). Outer cards use a borderless 12 px radius, a surface blended from 86% editor and 14% toolbar colors, and theme-aware shadows. Use 16 px outer padding below 34 rem of tool width and 24 px at wider sizes, with 8 px between child cards.

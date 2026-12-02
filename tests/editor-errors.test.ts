@@ -67,3 +67,40 @@ test("announces a recovery outage once until a snapshot succeeds", async () => {
     else environment.isTauri = original;
   }
 });
+
+// Keep the restart draft until the native save confirms that it wrote the document.
+test("clears recovery after a successful save and preserves it after cancellation or failure", async () => {
+  const environment = globalThis as typeof globalThis & { isTauri?: boolean };
+  const original = environment.isTauri;
+  environment.isTauri = true;
+  const scope = effectScope();
+  const update = spyOn(markdownEditor, "updateRecovery").mockResolvedValue(undefined);
+  const save = spyOn(markdownEditor, "save");
+  const session = scope.run(() => useDocumentSession(() => "", () => {}))!;
+
+  try {
+    session.adopt({ name: "saved.md", path: "saved.md", fileBacked: true, markdown: "Original" });
+    session.editSource("Unsaved");
+    save.mockResolvedValue(null);
+    expect(await session.save(true)).toBe(false);
+    expect(session.dirty.value).toBe(true);
+    expect(update.mock.calls.map(([draft]) => draft)).toEqual(["Unsaved"]);
+
+    const conflict = new EditorFailure("externalChange", "save");
+    save.mockRejectedValue(conflict);
+    await expect(session.save()).rejects.toBe(conflict);
+    expect(session.dirty.value).toBe(true);
+    expect(update.mock.calls.map(([draft]) => draft)).toEqual(["Unsaved", "Unsaved"]);
+
+    save.mockResolvedValue("saved.md");
+    expect(await session.save()).toBe(true);
+    expect(session.dirty.value).toBe(false);
+    expect(update.mock.calls.map(([draft]) => draft)).toEqual(["Unsaved", "Unsaved", "Unsaved", null]);
+  } finally {
+    save.mockRestore();
+    update.mockRestore();
+    scope.stop();
+    if (original === undefined) delete environment.isTauri;
+    else environment.isTauri = original;
+  }
+});

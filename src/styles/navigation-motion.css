@@ -216,7 +216,7 @@ button.app-select-trigger:focus-visible {
 @media (forced-colors: none) {
   .app-select-trigger,
   .app-dropdown-item,
-  .workspace-sidebar :is(.workspace-brand, .workspace-link, .editor-pinned-file, .editor-shortcut-menu) {
+  .workspace-sidebar :is(.workspace-link, .editor-pinned-file, .editor-shortcut-menu) {
     position: relative;
     isolation: isolate;
 
@@ -252,22 +252,18 @@ button.app-select-trigger:focus-visible {
   }
 
   /* Match the sidebar palette and let the sweep supply the full state background. */
-  .workspace-sidebar :is(.workspace-brand, .workspace-link, .editor-pinned-file, .editor-shortcut-menu) {
+  .workspace-sidebar :is(.workspace-link, .editor-pinned-file, .editor-shortcut-menu) {
     --sweep-fill: var(--surface-selected);
   }
 
-  .workspace-sidebar :is(.workspace-brand, .workspace-link, .editor-pinned-file, .editor-shortcut-menu):is(:hover, :focus-visible, [aria-current], [data-state="open"]) {
+  .workspace-sidebar :is(.workspace-link, .editor-pinned-file, .editor-shortcut-menu):is(:hover, :focus-visible, [aria-current], [data-state="open"]) {
     background: transparent;
     color: var(--text-primary);
   }
 
-  .workspace-sidebar .workspace-brand {
-    border-radius: 0.65rem;
-  }
-
   .app-select-trigger[data-state="open"]::before,
   .app-dropdown-item[data-highlighted]::before,
-  .workspace-sidebar :is(.workspace-brand, .workspace-link, .editor-pinned-file, .editor-shortcut-menu):is(:hover, :focus-visible, [aria-current], [data-state="open"])::before {
+  .workspace-sidebar :is(.workspace-link, .editor-pinned-file, .editor-shortcut-menu):is(:hover, :focus-visible, [aria-current], [data-state="open"])::before {
     transform: scaleX(1);
     transform-origin: right;
   }

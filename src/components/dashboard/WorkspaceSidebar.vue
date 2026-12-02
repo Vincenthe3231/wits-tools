@@ -18,7 +18,7 @@ const editorDocumentOpen = computed(() => route.name === "markdown-editor" || ro
   <aside class="workspace-sidebar">
     <!-- Brand and dashboard links provide a stable way back from any tool. -->
     <RouterLink class="workspace-brand" :to="{ name: editor ? 'editor' : 'dashboard' }" :aria-label="editor ? 'Editor home' : 'WITS Tools home'">
-      <span class="brand-mark"><WorkspaceIcon name="brand" /></span>
+      <WorkspaceIcon name="brand" />
       <span>{{ editor ? "Editor" : "WITS Tools" }}</span>
     </RouterLink>
 

@@ -1,20 +1,17 @@
-<!-- Adds workspace search and compact pinned shortcuts to the Editor navigation. -->
+<!-- Adds compact pinned shortcuts to the Editor navigation. -->
 <script setup lang="ts">
 import type { EditorShortcut } from "../../composables/editor/use-editor-library";
 import { documentIcon, documentTitle } from "../../utils/editor/document-labels";
 import WorkspaceIcon from "../ui/WorkspaceIcon.vue";
 import EditorDocumentActions from "./EditorDocumentActions.vue";
-import EditorLibrarySearch from "./EditorLibrarySearch.vue";
 
 defineProps<{ pinned: EditorShortcut[] }>();
-const query = defineModel<string>({ required: true });
 const emit = defineEmits<{ open: [path: string]; locate: [path: string]; pin: [path: string]; remove: [path: string] }>();
 </script>
 
 <template>
   <!-- Reuse shell navigation styles for the active home location and the return link. -->
   <div class="editor-navigation">
-    <EditorLibrarySearch v-model="query" />
     <nav aria-label="Editor">
       <RouterLink class="workspace-link" :to="{ name: 'editor' }"><WorkspaceIcon name="house" />Home</RouterLink>
       <RouterLink class="workspace-link editor-all-tools" :to="{ name: 'dashboard' }"><WorkspaceIcon name="home" />All tools</RouterLink>

@@ -1,6 +1,7 @@
 <!-- Provides the Editor launcher and locally saved document shortcuts. -->
 <script setup lang="ts">
 import { computed, onActivated, ref } from "vue";
+import { RouterLink } from "vue-router";
 import { isTauri } from "@tauri-apps/api/core";
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
 
@@ -8,6 +9,7 @@ import EditorDocumentList from "../../components/editor/EditorDocumentList.vue";
 import EditorLibrarySearch from "../../components/editor/EditorLibrarySearch.vue";
 import WorkspaceIcon from "../../components/ui/WorkspaceIcon.vue";
 import type { EditorShortcut } from "../../composables/editor/use-editor-library";
+import { isVisualDocument } from "../../utils/editor/document-labels";
 
 type ResumeDetails = { name: string; modifiedAt: number | null };
 
@@ -18,40 +20,46 @@ const props = defineProps<{
   enterVisual: () => Promise<void>;
   openDocument: (path?: string, repair?: string) => Promise<void>;
   pickingDocument: boolean;
-  sidebarOpen: boolean;
   markdownResume?: ResumeDetails;
   visualResume?: ResumeDetails;
   togglePin: (path: string) => void;
   remove: (path: string) => void;
 }>();
 
-// Use the sidebar query even when the fallback field is shown in the page.
+// Keep the query when navigating between Home and a document.
 const query = defineModel<string>("query", { required: true });
 const layout = ref<"list" | "grid">("list");
 const native = isTauri();
 const page = ref<HTMLElement>();
 
-// Format dates in the user's local timezone and keep each live session at its own route.
+// Prefer the live editor and fall back to the most recent available file of that format.
 const changeTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const resumeActions = computed(() => [
-  { label: "Resume Markdown", icon: "document", route: "markdown-editor", details: props.markdownResume },
-  { label: "Resume Visual", icon: "visual-document", route: "visual-editor", details: props.visualResume },
-] as const);
+const recent = computed(() => [...props.entries].sort((first, second) => second.opened - first.opened));
+const resumeActions = computed(() => ([
+  { label: "Resume Markdown", icon: "document", route: "markdown-editor", live: props.markdownResume, visual: false },
+  { label: "Resume Visual", icon: "visual-document", route: "visual-editor", live: props.visualResume, visual: true },
+] as const).flatMap(({ live, visual, ...action }) => {
+  const file = native && !live
+    ? recent.value.find((entry) => !entry.missing && isVisualDocument(entry.name) === visual)
+    : undefined;
+  const details = live ?? (file && { name: file.name, modifiedAt: file.opened });
+  return details ? [{ ...action, name: details.name, time: details.modifiedAt, path: file?.path }] : [];
+}));
 // Put focus on the page when returning from a document, including a cancelled picker.
 onActivated(() => page.value?.focus({ preventScroll: true }));
 const filtered = computed(() => {
   const words = query.value.toLowerCase().trim().split(/\s+/);
-  return props.entries.filter((entry) => {
-    const format = /\.witsdoc$/i.test(entry.name) ? "Visual" : "Markdown";
+  return recent.value.filter((entry) => {
+    const format = isVisualDocument(entry.name) ? "Visual" : "Markdown";
     const searchable = `${entry.name} ${entry.folder} ${format}`.toLowerCase();
     return words.every((word) => searchable.includes(word));
-  }).sort((first, second) => second.opened - first.opened);
+  });
 });
 </script>
 
 <template>
   <main ref="page" class="editor-home" tabindex="-1">
-    <!-- Align equally sized file actions and live-session shortcuts at opposite edges. -->
+    <!-- Keep document search between file creation and the resume shortcuts. -->
     <header class="editor-home-heading"><h1>Home</h1></header>
     <div class="editor-home-actions">
       <div class="editor-action-group" role="group" aria-label="File actions">
@@ -76,28 +84,33 @@ const filtered = computed(() => {
           <WorkspaceIcon name="folder" /><strong>Open file</strong>
         </button>
       </div>
-      <div v-if="markdownResume || visualResume" class="editor-action-group" role="group" aria-label="Resume editing">
-        <template v-for="{ label, icon, route, details } in resumeActions" :key="route">
-          <RouterLink v-if="details" class="editor-home-action" :to="{ name: route }">
-            <WorkspaceIcon :name="icon" />
-            <span class="editor-resume-details">
-              <strong>{{ label }}</strong>
-              <span class="editor-resume-filename" :title="details.name">{{ details.name }}</span>
-              <time v-if="details.modifiedAt !== null" :datetime="new Date(details.modifiedAt).toISOString()">
-                <span class="sr-only">Last changed </span>{{ changeTime.format(details.modifiedAt) }}
-              </time>
-              <span v-else>{{ details.name === "Untitled" ? "No edits yet" : "Change time unavailable" }}</span>
-            </span>
-          </RouterLink>
-        </template>
+      <EditorLibrarySearch v-model="query" />
+      <div v-if="resumeActions.length" class="editor-action-group" role="group" aria-label="Resume editing">
+        <component
+          :is="path ? 'button' : RouterLink"
+          v-for="{ label, icon, route, name, time, path } in resumeActions"
+          :key="route"
+          class="editor-home-action"
+          v-bind="path ? { type: 'button' } : { to: { name: route } }"
+          @click="path && openDocument(path)"
+        >
+          <WorkspaceIcon :name="icon" />
+          <span class="editor-resume-details">
+            <strong>{{ label }}</strong>
+            <span class="editor-resume-filename" :title="name">{{ name }}</span>
+            <time v-if="time !== null" :datetime="new Date(time).toISOString()">
+              <span class="sr-only">{{ path ? "Last opened " : "Last changed " }}</span>{{ changeTime.format(time) }}
+            </time>
+            <span v-else>{{ name === "Untitled" ? "No edits yet" : "Change time unavailable" }}</span>
+          </span>
+        </component>
       </div>
     </div>
 
-    <!-- List and Grid share one Recent region. Search moves here when the sidebar is collapsed. -->
+    <!-- List and Grid share one Recent region. -->
     <section class="editor-home-group" aria-labelledby="editor-recent-title">
       <div class="editor-recent-toolbar">
         <h2 id="editor-recent-title">Recent</h2>
-        <EditorLibrarySearch v-if="!sidebarOpen" v-model="query" />
         <div class="editor-layout-switch" role="group" aria-label="Document layout">
           <button type="button" aria-label="List view" title="List view" :aria-pressed="layout === 'list'" @click="layout = 'list'"><WorkspaceIcon name="list" /></button>
           <button type="button" aria-label="Grid view" title="Grid view" :aria-pressed="layout === 'grid'" @click="layout = 'grid'"><WorkspaceIcon name="grid" /></button>

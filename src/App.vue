@@ -19,6 +19,7 @@ import WorkspaceSidebar from "./components/dashboard/WorkspaceSidebar.vue";
 import EditorLibrarySidebar from "./components/editor/EditorLibrarySidebar.vue";
 import NavigationTransition from "./components/NavigationTransition.vue";
 import { tools } from "./const/dashboard/tools";
+import { isVisualDocument } from "./utils/editor/document-labels";
 import MarkdownEditorPage from "./pages/markdown-editor/MarkdownEditorPage.vue";
 import VisualEditorPage from "./pages/visual-editor/VisualEditorPage.vue";
 import "./styles/dashboard/workspace.css";
@@ -102,8 +103,7 @@ async function enterVisual(path?: string, repair?: string) {
 }
 
 async function openDocument(path?: string, repair?: string) {
-  const visualFile = (value: string) => /\.witsdoc$/i.test(value);
-  if (!path && repair && !visualFile(repair)) {
+  if (!path && repair && !isVisualDocument(repair)) {
     return enterMarkdown("open", undefined, repair);
   }
   if (!path) {
@@ -118,7 +118,7 @@ async function openDocument(path?: string, repair?: string) {
     }
   }
   if (!path) return;
-  return visualFile(path) ? enterVisual(path, repair) : enterMarkdown("open", path, repair);
+  return isVisualDocument(path) ? enterVisual(path, repair) : enterMarkdown("open", path, repair);
 }
 
 let resolveClose: ((choice: CloseChoice) => void) | undefined;
@@ -179,7 +179,15 @@ const closeError = useWindowClose(async () => {
   <AppToaster />
 
   <VaultPage v-if="installerWizard" installer />
-  <div v-else class="workspace-shell" :class="{ 'workspace-shell-collapsed': !sidebarOpen, 'editor-home-shell': isEditorHome }">
+  <div
+    v-else
+    class="workspace-shell"
+    :class="{
+      'workspace-shell-collapsed': !sidebarOpen,
+      'workspace-home-shell': isDashboard || isEditorHome,
+      'editor-home-shell': isEditorHome,
+    }"
+  >
     <!-- The same navigation stays available as the user moves between tools. -->
     <NavigationTransition kind="sidebar">
       <WorkspaceSidebar
@@ -191,7 +199,6 @@ const closeError = useWindowClose(async () => {
       >
         <EditorLibrarySidebar
           v-if="isEditorHome"
-          v-model="editorQuery"
           :pinned="pinnedDocuments"
           @open="(path) => openDocument(path)"
           @locate="(path) => openDocument(undefined, path)"
@@ -243,7 +250,7 @@ const closeError = useWindowClose(async () => {
                 v-bind="isDashboard ? { query: toolQuery } : route.name === 'editor' ? {
                   entries, storageError, enterMarkdown, enterVisual, openDocument,
                   markdownResume: editor?.resumeDetails, visualResume: visual?.resumeDetails,
-                  pickingDocument, sidebarOpen, query: editorQuery,
+                  pickingDocument, query: editorQuery,
                   'onUpdate:query': (value: string) => editorQuery = value,
                   togglePin: library.togglePin, remove: library.remove,
                 } : {}"
