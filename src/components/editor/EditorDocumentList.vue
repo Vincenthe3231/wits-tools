@@ -1,7 +1,7 @@
 <!-- Presents saved shortcuts as a Recent table or a gallery of document previews. -->
 <script setup lang="ts">
 import type { EditorShortcut } from "../../composables/editor/use-editor-library";
-import { documentIcon, documentTitle } from "../../utils/editor/document-labels";
+import { documentIcon } from "../../utils/editor/document-labels";
 import WorkspaceIcon from "../ui/WorkspaceIcon.vue";
 import EditorDocumentActions from "./EditorDocumentActions.vue";
 
@@ -40,7 +40,7 @@ function open(entry: EditorShortcut) {
               <WorkspaceIcon :name="documentIcon(entry.name)" />
             </span>
             <span class="editor-name-label">
-              <strong>{{ documentTitle(entry.name) }}</strong>
+              <strong>{{ entry.name }}</strong>
               <small v-if="entry.missing" class="text-status-warning-text">File moved or unavailable</small>
               <small v-else class="editor-compact-location">{{ folderLabel(entry.folder) }}</small>
             </span>
@@ -75,7 +75,7 @@ function open(entry: EditorShortcut) {
           <WorkspaceIcon v-else :name="documentIcon(entry.name)" />
         </span>
         <span class="editor-grid-caption">
-          <strong>{{ documentTitle(entry.name) }}</strong>
+          <strong>{{ entry.name }}</strong>
           <small>{{ entry.missing ? "File moved or unavailable" : folderLabel(entry.folder) }}</small>
         </span>
       </button>

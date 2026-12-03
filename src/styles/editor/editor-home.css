@@ -167,6 +167,7 @@
   outline-offset: 2px;
 }
 
+.editor-action-details,
 .editor-resume-details {
   display: grid;
   min-inline-size: 0;
@@ -175,10 +176,16 @@
   line-height: 1.25;
 }
 
+.editor-action-details strong,
 .editor-resume-details strong {
   margin-block-end: 0.12rem;
   color: var(--text-primary);
   font-size: 0.875rem;
+}
+
+.editor-home-action-primary .editor-action-details,
+.editor-home-action-primary .editor-action-details strong {
+  color: inherit;
 }
 
 .editor-resume-filename {

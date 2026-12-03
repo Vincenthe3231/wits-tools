@@ -220,9 +220,20 @@
 }
 
 .workspace-search input {
+  --field-focus-fill-override: transparent;
   width: 100%;
   min-width: 0;
   color: var(--text-primary);
+}
+
+.workspace-search:focus-within {
+  background: var(--accent-strong);
+  color: var(--text-on-accent);
+  box-shadow: none;
+}
+
+.workspace-search:focus-within input::placeholder {
+  color: var(--text-on-accent);
 }
 
 .workspace-search input::placeholder,

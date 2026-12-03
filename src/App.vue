@@ -19,6 +19,7 @@ import WorkspaceSidebar from "./components/dashboard/WorkspaceSidebar.vue";
 import EditorLibrarySidebar from "./components/editor/EditorLibrarySidebar.vue";
 import NavigationTransition from "./components/NavigationTransition.vue";
 import { tools } from "./const/dashboard/tools";
+import { searchTools } from "./utils/dashboard/tool-search";
 import { isVisualDocument } from "./utils/editor/document-labels";
 import MarkdownEditorPage from "./pages/markdown-editor/MarkdownEditorPage.vue";
 import VisualEditorPage from "./pages/visual-editor/VisualEditorPage.vue";
@@ -55,6 +56,24 @@ const toolName = computed(() => {
 
 // Preserve the catalog filter while a tool is open.
 const toolQuery = ref("");
+
+function navigateToolSearch(event: KeyboardEvent) {
+  if (event.isComposing || !toolQuery.value.trim()) return;
+  if (event.key === "Enter") {
+    const tool = searchTools(toolQuery.value)[0];
+    if (tool) {
+      event.preventDefault();
+      void router.push({ name: tool.routeName });
+    }
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const links = document.querySelectorAll<HTMLAnchorElement>("[data-tool-result]");
+    const link = event.key === "ArrowDown" ? links[0] : links[links.length - 1];
+    if (link) {
+      event.preventDefault();
+      link.focus();
+    }
+  }
+}
 // Keep navigation visible by default and give its toggle a stable focus target.
 const sidebarExpanded = ref(true);
 const sidebarToggle = ref<HTMLButtonElement>();
@@ -224,7 +243,7 @@ const closeError = useWindowClose(async () => {
         <label v-if="isDashboard" class="workspace-search workspace-toolbar-search">
           <WorkspaceIcon name="search" />
           <span class="sr-only">Search the tool catalog</span>
-          <input v-model="toolQuery" type="search" placeholder="Search tools…" />
+          <input v-model="toolQuery" type="search" placeholder="Search tools…" @keydown="navigateToolSearch" />
         </label>
         <span v-else-if="!isEditorHome" class="workspace-location">{{ toolName }}</span>
         <WorkspaceAppearance />

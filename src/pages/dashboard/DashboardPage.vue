@@ -9,6 +9,17 @@ import { searchTools } from "../../utils/dashboard/tool-search";
 // The toolbar supplies the catalog filter, leaving the tool links available.
 const props = defineProps<{ query: string }>();
 const matches = computed(() => searchTools(props.query));
+
+function navigateResults(event: KeyboardEvent) {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  const list = event.currentTarget as HTMLElement;
+  const links = Array.from(list.querySelectorAll<HTMLAnchorElement>("[data-tool-result]"));
+  const current = links.findIndex((link) => link === document.activeElement);
+  if (current < 0) return;
+  const offset = event.key === "ArrowDown" ? 1 : -1;
+  event.preventDefault();
+  links[(current + offset + links.length) % links.length]?.focus();
+}
 </script>
 
 <template>
@@ -29,9 +40,9 @@ const matches = computed(() => searchTools(props.query));
     <!-- The shorter second band leads into a left-aligned list of live tools. -->
     <section class="dashboard-catalog" aria-labelledby="catalog-title">
       <h2 id="catalog-title">All tools</h2>
-      <ul v-if="matches.length" class="dashboard-tool-list">
+      <ul v-if="matches.length" class="dashboard-tool-list" @keydown="navigateResults">
         <li v-for="tool in matches" :key="tool.routeName">
-          <BlurCard class="dashboard-tool" :to="{ name: tool.routeName }">
+          <BlurCard class="dashboard-tool" data-tool-result :to="{ name: tool.routeName }">
             <span class="dashboard-tool-icon"><WorkspaceIcon :name="tool.icon" /></span>
             <span>
               <strong>{{ tool.name }}</strong>

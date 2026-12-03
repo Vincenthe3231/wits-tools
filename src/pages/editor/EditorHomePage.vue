@@ -57,15 +57,20 @@ onActivated(() => page.value?.focus({ preventScroll: true }));
           <template #trigger>
             <button class="editor-home-action editor-home-action-primary app-action-menu-trigger" type="button">
               <WorkspaceIcon name="new-document" />
-              <strong>New file</strong>
+              <span class="editor-action-details"><strong>New file</strong><span>Choose a document format</span></span>
               <span class="app-dropdown-chevron motion-safe:transition-transform motion-safe:duration-(--motion-sweep) motion-safe:ease-sweep" aria-hidden="true" />
             </button>
           </template>
-          <DropdownMenuItem class="app-dropdown-item" @select="enterMarkdown('new')">Markdown Editor</DropdownMenuItem>
-          <DropdownMenuItem class="app-dropdown-item" @select="enterVisual()">Visual Editor</DropdownMenuItem>
+          <DropdownMenuItem class="app-dropdown-item" text-value="Markdown Editor" @select="enterMarkdown('new')">
+            <span class="editor-action-details"><strong>Markdown Editor</strong><span>Create a Markdown file</span></span>
+          </DropdownMenuItem>
+          <DropdownMenuItem class="app-dropdown-item" text-value="Visual Editor" @select="enterVisual()">
+            <span class="editor-action-details"><strong>Visual Editor</strong><span>Create a visual document</span></span>
+          </DropdownMenuItem>
         </AppActionMenu>
         <button class="editor-home-action" type="button" :disabled="!native || pickingDocument" @click="openDocument()">
-          <WorkspaceIcon name="folder" /><strong>Open file</strong>
+          <WorkspaceIcon name="folder" />
+          <span class="editor-action-details"><strong>Open file</strong><span>Browse for a local document</span></span>
         </button>
       </div>
       <div v-if="resumeActions.length" class="editor-action-group" role="group" aria-label="Resume editing">
