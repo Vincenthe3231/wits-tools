@@ -2,9 +2,9 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
 
-import type { PlacedNode, boardScene } from "../../utils/visual-editor/board";
+import { boardNodeRadius, type PlacedNode, type boardScene } from "../../utils/visual-editor/board";
 
-const props = defineProps<{ scene: ReturnType<typeof boardScene>; selection?: readonly string[]; editing?: string; resizeEdges?: boolean }>();
+const props = defineProps<{ scene: ReturnType<typeof boardScene>; selection?: readonly string[]; editing?: string; resizeEdges?: boolean; branchControls?: boolean; branchMotion?: boolean }>();
 const arrow = useId();
 
 // Bound text to each shape and keep a readable line count at normal zoom.
@@ -41,20 +41,21 @@ const diamond = ({ width, height }: PlacedNode) =>
 </script>
 
 <template>
-  <g class="board-artwork">
+  <TransitionGroup tag="g" class="board-artwork" name="disclosure" :css="branchMotion">
     <!-- IDs remain unique when several boards appear in the same document. -->
-    <defs>
+    <defs key="definitions">
       <marker :id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" viewBox="0 0 8 8">
         <path class="board-arrowhead" d="M0 0 8 4 0 8 2 4Z" />
       </marker>
     </defs>
     <g v-for="link in scene.links" :key="link.id" :data-board-object="link.branch ? undefined : link.id">
       <path v-if="!link.branch" :d="link.path" class="board-link-hit" />
+      <path v-if="branchControls && link.branch" :d="link.path" class="board-branch-hit" :data-branch-parent="link.branchParentId" />
       <path
         :d="link.path"
         class="board-link"
         :class="{ 'board-link-selected': selection?.includes(link.id), 'board-branch': link.branch }"
-        :marker-end="link.branch ? undefined : `url(#${arrow})`"
+        :marker-end="link.arrow === false || (link.branch && !link.arrow) ? undefined : `url(#${arrow})`"
       />
       <text v-if="link.label && editing !== link.id" :x="link.center.x" :y="link.center.y" class="board-link-label">
         {{ link.label.length > 44 ? link.label.slice(0, 43) + "…" : link.label }}
@@ -76,7 +77,7 @@ const diamond = ({ width, height }: PlacedNode) =>
         :y="-node.height / 2"
         :width="node.width"
         :height="node.height"
-        :rx="node.kind === 'start' ? node.height / 2 : node.topicRole === 'root' ? 17 : node.kind === 'note' ? 4 : 9"
+        :rx="boardNodeRadius(node)"
         class="board-piece-outline"
       />
       <template v-if="editing !== node.id">
@@ -87,7 +88,7 @@ const diamond = ({ width, height }: PlacedNode) =>
           :y="(index - (label.length - 1) / 2) * 16 + 5"
         >{{ line }}</text>
       </template>
-      <text v-if="node.collapsed" :x="node.width / 2 - 10" y="5" class="board-collapsed">+</text>
+      <text v-if="node.collapsed && !branchControls" :x="node.width / 2 - 10" y="5" class="board-collapsed">+</text>
       <!-- The transparent stroke follows the actual outline, including diamonds and rounded ends. -->
       <template v-if="resizeEdges && ['start', 'process', 'decision'].includes(node.kind)">
         <polygon v-if="node.kind === 'decision'" :points="diamond(node)" class="board-resize-edge" />
@@ -102,5 +103,5 @@ const diamond = ({ width, height }: PlacedNode) =>
         />
       </template>
     </g>
-  </g>
+  </TransitionGroup>
 </template>

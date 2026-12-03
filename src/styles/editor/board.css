@@ -85,6 +85,24 @@
   padding: 0;
 }
 
+.board-line-tool {
+  position: relative;
+}
+
+.board-line-tools {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: 0;
+  inset-inline-start: calc(100% + 0.5rem);
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 55%, transparent);
+  border-radius: 0.65rem;
+  background: var(--surface-toolbar);
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--text-primary) 13%, transparent);
+}
+
 .board-heading {
   background: var(--surface-toolbar);
 }
@@ -179,6 +197,16 @@
     display: flex;
     flex-wrap: wrap;
     inset-inline-end: 0.55rem;
+  }
+
+  .board-line-tool {
+    position: static;
+  }
+
+  .board-line-tools {
+    inset-block: calc(100% + 0.35rem) auto;
+    inset-inline: 0 auto;
+    grid-auto-flow: column;
   }
 
   .board-stage-hint {
@@ -280,6 +308,14 @@
   stroke: var(--text-muted);
 }
 
+.board-branch-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+}
+
 /* Keep geometry handles usable at any canvas zoom. */
 .board-node-handle {
   position: absolute;
@@ -323,6 +359,15 @@
 }
 
 .board-branch-toggle {
+  display: grid;
+  place-items: center;
+  width: auto;
+  min-width: 24px;
+  min-height: 24px;
+  padding-inline: 4px;
+  font-size: 0.75rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   border: 1px solid currentColor;
   border-radius: 50%;
   background: var(--surface-editor);
@@ -495,26 +540,11 @@
 
 .board-connector-draft {
   pointer-events: none;
+  fill: none;
   stroke: var(--accent-strong);
   stroke-width: 2;
   stroke-dasharray: 5 4;
   vector-effect: non-scaling-stroke;
-}
-
-/* Indicate the four target pins and emphasize the one the connector will use. */
-.board-connector-ports {
-  pointer-events: none;
-  fill: var(--surface-editor);
-  stroke: var(--accent-strong);
-}
-
-.board-connector-ports circle {
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
-}
-
-.board-connector-ports .board-connector-port-active {
-  fill: var(--accent-strong);
 }
 
 .board-zoom {
@@ -642,4 +672,47 @@
 .board-template-dialog .board-template-use {
   background: var(--accent-strong);
   color: var(--text-on-accent);
+}
+
+.board-mind-map-popover {
+  z-index: 70;
+  width: min(19rem, calc(100vw - 1rem));
+  padding: 0.65rem;
+  border: 1px solid var(--surface-selected);
+  border-radius: 0.65rem;
+  background: var(--surface-editor);
+  color: var(--text-primary);
+  box-shadow: 0 0.5rem 1.5rem color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+
+.board-mind-map-title {
+  margin-block-end: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.board-mind-map-popover .board-template-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 3px 0.65rem 3px 3px;
+  gap: 0.5rem;
+}
+
+.board-mind-map-popover .board-template-card {
+  grid-template-rows: auto 1fr;
+  min-width: 0;
+  padding-inline: 0.35rem;
+  border-color: var(--surface-selected);
+  overflow-wrap: anywhere;
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.board-mind-map-popover .board-template-card svg {
+  height: 3.6rem;
+}
+
+.board-mind-map-blank {
+  width: 100%;
+  margin-block-start: 0.45rem;
+  border-color: var(--surface-selected);
 }

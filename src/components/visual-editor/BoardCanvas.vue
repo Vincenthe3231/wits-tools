@@ -1,6 +1,6 @@
 <!-- Provides focused Board editing with a fixed tool rail and contextual selection controls. -->
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger, TooltipContent, TooltipPortal, TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
 
@@ -9,9 +9,10 @@ import { visualEditor } from "../../api/visual-editor";
 import { notify } from "../../composables/use-notifications";
 import { visualNotice } from "../../const/visual-editor/errors";
 import BoardScene from "./BoardScene.vue";
+import BoardMindMapTools from "./BoardMindMapTools.vue";
 import BoardTemplateGallery from "./BoardTemplateGallery.vue";
 import { useBoardCanvas, type BoardHistory } from "../../composables/visual-editor/use-board-canvas";
-import { FILLS, boardBounds, boardDescendants, boardViewBox, flowShape, type BoardObject, type BoardShape, type PlacedNode, type Point } from "../../utils/visual-editor/board";
+import { BOARD_LINE_STYLES, FILLS, boardAttachment, boardBounds, boardDescendants, boardViewBox, endpointNodeId, flowShape, isFreeEndpoint, placeBoardLink, type BoardAttachment, type BoardEndpoint, type BoardLineStyle, type BoardObject, type BoardShape, type PlacedNode, type Point } from "../../utils/visual-editor/board";
 import { boardPngSizes, renderBoardPng, type BoardPngSize } from "../../utils/visual-editor/board-png";
 import { placeBoardTemplate, type BoardTemplate } from "../../utils/visual-editor/board-templates";
 import { boardPorts, type BoardPort } from "../../utils/visual-editor/board-route";
@@ -20,16 +21,29 @@ import "../../styles/editor/board.css";
 const props = defineProps<{ objects: BoardObject[]; history: BoardHistory; documentName: string; active: boolean; starterObjectId?: string }>();
 const emit = defineEmits<{ change: [objects: BoardObject[]]; close: [] }>();
 const canvas = useBoardCanvas(() => props.objects, props.history, (objects) => emit("change", objects));
-const { svg, viewport, scene, selected, selectedObject, mode, connection, space, guides, dragging, marquee, canUndo, canRedo } = canvas;
+const { svg, viewport, scene, selected, selectedObject, mode, connection, lineStyle, lineDraft, space, guides, dragging, marquee, canUndo, canRedo } = canvas;
+const lineTool = computed(() => BOARD_LINE_STYLES.find(({ value }) => value === lineStyle.value));
+const editableLine = computed(() => {
+  const object = selectedObject.value;
+  return mode.value === "select" && !placement.value && !editing.value && selected.value.length === 1 &&
+    (object?.kind === "link" || (object?.kind === "topic" && object.parentId))
+    ? object : undefined;
+});
+const lineToolsId = useId();
+const lineToolsShown = computed(() => mode.value === "connect" || Boolean(editableLine.value));
+const canEditBends = computed(() => selectedObject.value?.kind === "link" &&
+  (!selectedObject.value.lineStyle || selectedObject.value.lineStyle === "elbow"));
 const title = ref<HTMLButtonElement>();
 const input = ref<HTMLTextAreaElement>();
 const editing = ref<string>();
 const draft = ref("");
 const placement = ref<BoardShape>();
 type QuickPort = { name: BoardPort; dx: number; dy: number; angle: number; label: string; origin: Point };
-type ConnectorTarget = { node: PlacedNode; name: BoardPort; pin: Point };
-const connectorDrag = ref<{ id: number; from: string; port: QuickPort; start: Point; end?: Point; target?: ConnectorTarget }>();
+const connectorDrag = ref<{ id: number; from: BoardAttachment; port: QuickPort; start: Point; end?: BoardEndpoint }>();
 const branchPort = ref<QuickPort["name"]>();
+const hoveredBranch = shallowRef<{ id: string; side: -1 | 1 }>();
+const focusedBranch = ref<string>();
+const branchMotion = ref(false);
 const dimensions = ref({ width: 640, height: 420 });
 const pngSource = ref<SVGSVGElement>();
 const exporting = ref(false);
@@ -79,7 +93,6 @@ type GeometryHandle = "size" | "from" | "to" | number;
 type ResizeEdge = { x: number; y: number };
 type GeometryEdit = { pointer: number; handle: GeometryHandle; original: BoardObject; shape?: PlacedNode; edge?: ResizeEdge; origin: Point; draft?: BoardObject };
 const geometry = shallowRef<GeometryEdit>();
-const reconnectTarget = shallowRef<ConnectorTarget>();
 const resizeCursor = ref("");
 
 // Handles derive from the same geometry that draws the shape and its connector.
@@ -91,7 +104,9 @@ const geometryHandles = computed(() => {
   if (object?.kind === "link" && link?.controls.length) {
     handles.push({ id: "from", point: link.controls[0], label: "Reconnect start" },
       { id: "to", point: link.controls[link.controls.length - 1], label: "Reconnect end" });
-    object.bends?.forEach((point, index) => handles.push({ id: index, point, label: `Move bend ${index + 1}` }));
+    if (canEditBends.value) {
+      object.bends?.forEach((point, index) => handles.push({ id: index, point, label: `Move bend ${index + 1}` }));
+    }
   }
   return handles;
 });
@@ -142,6 +157,19 @@ function edgeAt(event: PointerEvent) {
 }
 
 function stagePointerMove(event: PointerEvent) {
+  const branch = event.target instanceof SVGPathElement ? event.target : undefined;
+  const id = branch?.dataset.branchParent;
+  if (id && branch && canToggleBranches.value) {
+    const node = scene.value.nodes.find((entry) => entry.id === id);
+    if (node) {
+      const side = branch.getPointAtLength(0).x < node.x ? -1 : 1;
+      if (hoveredBranch.value?.id !== id || hoveredBranch.value.side !== side) {
+        hoveredBranch.value = { id, side };
+      }
+    }
+  } else {
+    hoveredBranch.value = undefined;
+  }
   const hit = edgeAt(event);
   const edge = hit?.edge;
   resizeCursor.value = edge ? edge.x && edge.y ? (edge.x === edge.y ? "nwse-resize" : "nesw-resize") :
@@ -167,9 +195,7 @@ function moveGeometry(event: PointerEvent) {
     } else if (edit.handle === "from" || edit.handle === "to") {
       const endpoint = edit.handle;
       const portKey = endpoint === "from" ? "fromPort" : "toPort";
-      const target = findConnectorTarget(event);
-      reconnectTarget.value = target;
-      edit.draft = target ? { ...object, [endpoint]: target.node.id, [portKey]: target.name } : undefined;
+      edit.draft = { ...object, [endpoint]: canvas.endpointAt(event), [portKey]: undefined };
     }
   }
   canvas.previewObject(edit.draft);
@@ -180,7 +206,6 @@ function endGeometry(event?: PointerEvent, cancel = false) {
   if (!edit || (event && edit.pointer !== event.pointerId)) return;
   if (event && !cancel) moveGeometry(event);
   geometry.value = undefined;
-  reconnectTarget.value = undefined;
   canvas.previewObject();
   if (edit.draft && !cancel) canvas.updateObject(edit.draft);
 }
@@ -193,7 +218,12 @@ function handleKeys(event: KeyboardEvent, handle: GeometryHandle) {
   const dx = event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : 0;
   const dy = event.key === "ArrowDown" ? step : event.key === "ArrowUp" ? -step : 0;
   if (!dx && !dy) return;
-  if (object.kind === "link" && typeof handle === "number" && object.bends?.[handle]) {
+  if (object.kind === "link" && (handle === "from" || handle === "to")) {
+    const endpoint = object[handle];
+    if (isFreeEndpoint(endpoint)) {
+      canvas.updateObject({ ...object, [handle]: { x: endpoint.x + dx, y: endpoint.y + dy } });
+    }
+  } else if (object.kind === "link" && typeof handle === "number" && object.bends?.[handle]) {
     canvas.updateObject({ ...object, bends: object.bends.map((point, index) =>
       index === handle ? { x: point.x + dx, y: point.y + dy } : point) });
   }
@@ -207,10 +237,30 @@ function changeBends(reset = false) {
   canvas.updateObject({ ...object, bends: reset ? undefined : [...(object.bends ?? []), { x: link.center.x, y: link.center.y }] });
 }
 
+function toggleLineTools() {
+  placement.value = undefined;
+  if (mode.value === "connect") canvas.pickMode("select");
+  else {
+    lineStyle.value ??= "elbow";
+    canvas.pickMode("connect");
+  }
+}
+
+function chooseLineStyle(style: BoardLineStyle) {
+  if (editableLine.value) {
+    canvas.updateObject({ ...editableLine.value, lineStyle: style });
+    return;
+  }
+  lineStyle.value = style;
+  svg.value?.focus({ preventScroll: true });
+}
+
 function reconnect(handle: "from" | "to", id: string) {
   const object = selectedObject.value;
   const portKey = handle === "from" ? "fromPort" : "toPort";
-  if (object?.kind === "link" && object[handle] !== id) canvas.updateObject({ ...object, [handle]: id, [portKey]: undefined });
+  if (object?.kind === "link" && endpointNodeId(object[handle]) !== id) {
+    canvas.updateObject({ ...object, [handle]: id, [portKey]: undefined });
+  }
 }
 
 const labelStyle = computed(() => {
@@ -356,28 +406,13 @@ const quickPorts = computed<QuickPort[]>(() => {
   });
 });
 
-// The whole target body is valid. Outside it, only nearby pins attract the cursor.
-function findConnectorTarget(event: PointerEvent, exclude?: string): ConnectorTarget | undefined {
-  const hitIds = document.elementsFromPoint(event.clientX, event.clientY).filter((element) => svg.value?.contains(element))
-    .map(canvas.targetObject);
-  const body = hitIds.find((id) => id !== exclude && scene.value.nodes.some((node) => node.id === id));
-  const point = canvas.world({ x: event.clientX, y: event.clientY });
-  const radius = 16 / screenPoint(point).scale;
-  let closest: ConnectorTarget | undefined;
-  let distance = body ? Infinity : radius;
-  for (const node of scene.value.nodes) {
-    if (node.id === exclude || (body && node.id !== body)) continue;
-    for (const { pin, name } of boardPorts(node)) {
-      const length = Math.hypot(pin.x - point.x, pin.y - point.y);
-      if (length >= distance) continue;
-      closest = { node, name, pin };
-      distance = length;
-    }
-  }
-  return closest;
-}
-
-const visibleTarget = computed(() => connectorDrag.value?.target ?? reconnectTarget.value);
+const connectorDraft = computed(() => {
+  const drag = connectorDrag.value;
+  return lineDraft.value ?? (drag?.end ? placeBoardLink({
+    id: "draft", kind: "link", text: "", from: drag.from, to: drag.end,
+    lineStyle: lineStyle.value,
+  }, scene.value.nodes) : undefined);
+});
 
 function portStyle(port: QuickPort) {
   const { x, y } = screenPoint(port.origin);
@@ -387,14 +422,35 @@ function portStyle(port: QuickPort) {
   };
 }
 
-// Place the disclosure on the branch itself so collapsed nodes can be reopened without a menu.
-const branchToggle = computed(() => {
-  const node = selectedNode.value;
-  if (!node || node.kind !== "topic" || !hasChildren.value || !quickPorts.value.length) return undefined;
-  const side = node.topicSide ?? 1;
-  const { x, y } = screenPoint({ x: node.x + side * node.width / 2, y: node.y });
-  return { left: x + side * 46 + "px", top: y + "px" };
+const canToggleBranches = computed(() => mode.value === "select" && !space.value &&
+  !editing.value && !dragging.value && !placement.value);
+const branchToggles = computed(() => {
+  if (!canToggleBranches.value) return [];
+  const parents = new Set<string>();
+  for (const object of props.objects) {
+    if (object.kind === "topic" && object.parentId) {
+      parents.add(object.parentId);
+    }
+  }
+  return scene.value.nodes.flatMap((node) => {
+    if (node.kind !== "topic" || !parents.has(node.id)) return [];
+    const hover = hoveredBranch.value?.id === node.id ? hoveredBranch.value : undefined;
+    const selected = selectedNode.value?.id === node.id;
+    if (!node.collapsed && !hover && !selected && focusedBranch.value !== node.id) return [];
+    const count = boardDescendants(props.objects, [node.id]).size - 1;
+    const side = hover?.side ?? node.topicSide ?? 1;
+    // Sibling curves diverge vertically. Anchor their shared control to the parent.
+    const point = screenPoint({ x: node.x + side * node.width / 2, y: node.y });
+    const style = { left: (point.x + side * (selected ? 46 : 19)) + "px", top: point.y + "px" };
+    return [{ node, count, side, style, selected }];
+  });
 });
+
+function toggleBranch(id?: string) {
+  branchMotion.value = true;
+  canvas.collapse(id);
+  void nextTick(() => { branchMotion.value = false; });
+}
 
 function changeLayout(layout: "right" | "balanced") {
   const object = selectedObject.value;
@@ -410,6 +466,13 @@ function insertTemplate(template: BoardTemplate) {
   const entries = placeBoardTemplate(template, origin);
   if (canvas.insertObjects(entries)) void nextTick(canvas.fit);
   else notify({ severity: "error", title: "Template could not be inserted", description: "This Board is at its object or canvas size limit." });
+}
+
+function insertMindMap(template: BoardTemplate) {
+  placement.value = undefined;
+  canvas.pickMode("select");
+  insertTemplate(template);
+  svg.value?.focus({ preventScroll: true });
 }
 
 // Restore a logical keyboard target even if inserting a template removes the blank action.
@@ -450,17 +513,16 @@ function startConnector(event: PointerEvent, port: QuickPort) {
   const node = selectedNode.value;
   if (!node || event.button !== 0) return;
   (event.currentTarget as HTMLButtonElement).setPointerCapture(event.pointerId);
-  connectorDrag.value = { id: event.pointerId, from: node.id, port, start: { x: event.clientX, y: event.clientY } };
+  connectorDrag.value = { id: event.pointerId, from: boardAttachment(node, port.origin), port,
+    start: { x: event.clientX, y: event.clientY } };
 }
 
 function dragConnector(event: PointerEvent) {
   const drag = connectorDrag.value;
   if (!drag || drag.id !== event.pointerId) return;
-  const end = canvas.world({ x: event.clientX, y: event.clientY });
   if (drag.end || Math.hypot(event.clientX - drag.start.x, event.clientY - drag.start.y) > 5) {
     branchPort.value = undefined;
-    drag.target = findConnectorTarget(event, drag.from);
-    drag.end = drag.target?.pin ?? end;
+    drag.end = canvas.endpointAt(event);
   }
 }
 
@@ -472,11 +534,8 @@ function finishConnector(event: PointerEvent) {
     duplicateFromPort(drag.port);
     return;
   }
-  const target = findConnectorTarget(event, drag.from);
-  if (target) {
-    canvas.connect(drag.from, target.node.id, drag.port.name, target.name);
-    void nextTick(() => svg.value?.focus());
-  }
+  canvas.connect(drag.from, canvas.endpointAt(event));
+  void nextTick(() => svg.value?.focus());
 }
 
 // Keep the two choices open while the pointer moves from the arrow into the panel.
@@ -658,7 +717,7 @@ defineExpose({ exporting, finishEditing: () => {
         <button type="button" :disabled="!canRedo" @click="runHistory(true)">Redo</button>
       </div>
       <DropdownMenuRoot>
-        <DropdownMenuTrigger :disabled="!native || exporting || !scene.nodes.length">Export PNG</DropdownMenuTrigger>
+        <DropdownMenuTrigger :disabled="!native || exporting || (!scene.nodes.length && !scene.links.length)">Export PNG</DropdownMenuTrigger>
         <DropdownMenuPortal>
           <DropdownMenuContent class="editor-menu" align="end" :side-offset="5">
             <DropdownMenuItem v-for="size in pngSizes" :key="size.label" class="editor-menu-item" @select="exportPng(size)">
@@ -671,6 +730,7 @@ defineExpose({ exporting, finishEditing: () => {
 
     <div
       class="board-stage"
+      @pointerleave="hoveredBranch = undefined"
       @pointerdown.capture="stageRightPointerDown"
       @pointermove="moveGeometry"
       @pointerup="endGeometry($event)"
@@ -686,7 +746,7 @@ defineExpose({ exporting, finishEditing: () => {
       <button type="button" title="Pan" :aria-pressed="mode === 'pan'" @click="placement = undefined; canvas.pickMode('pan')"><WorkspaceIcon name="pan" /><span class="sr-only">Pan</span></button>
       <button type="button" title="Sticky note" :aria-pressed="placement === 'note'" @click="armPlacement('note')"><WorkspaceIcon name="note" /><span class="sr-only">Sticky note</span></button>
       <button type="button" title="Text (T)" :aria-pressed="placement === 'text'" @click="armPlacement('text')"><WorkspaceIcon name="text" /><span class="sr-only">Text</span></button>
-      <button type="button" title="Mind map" :aria-pressed="placement === 'topic'" @click="armPlacement('topic')"><WorkspaceIcon name="mind-map" /><span class="sr-only">Mind map</span></button>
+      <BoardMindMapTools :placing="placement === 'topic'" @blank="armPlacement('topic')" @insert="insertMindMap" />
       <DropdownMenuRoot>
         <DropdownMenuTrigger title="Flowchart shapes"><WorkspaceIcon name="flowchart" /><span class="sr-only">Flowchart shapes</span></DropdownMenuTrigger>
         <DropdownMenuPortal>
@@ -697,7 +757,22 @@ defineExpose({ exporting, finishEditing: () => {
           </DropdownMenuContent>
         </DropdownMenuPortal>
       </DropdownMenuRoot>
-      <button type="button" title="Connect" :aria-pressed="mode === 'connect'" @click="placement = undefined; canvas.pickMode(mode === 'connect' ? 'select' : 'connect')"><WorkspaceIcon name="connector" /><span class="sr-only">Connect</span></button>
+      <div class="board-line-tool">
+        <button type="button" title="Connect" aria-label="Connect" :aria-expanded="lineToolsShown" :aria-controls="lineToolsId" :aria-pressed="mode === 'connect'" @click="toggleLineTools">
+          <WorkspaceIcon :name="lineTool?.icon ?? 'elbow-connector'" />
+        </button>
+        <div v-show="lineToolsShown" :id="lineToolsId" class="board-line-tools" role="group" aria-label="Line styles">
+          <button
+            v-for="style in BOARD_LINE_STYLES"
+            :key="style.value"
+            type="button"
+            :title="style.label"
+            :aria-label="style.label"
+            :aria-pressed="(editableLine ? editableLine.lineStyle : lineStyle) === style.value"
+            @click="chooseLineStyle(style.value)"
+          ><WorkspaceIcon :name="style.icon" /></button>
+        </div>
+      </div>
       <DropdownMenuRoot>
         <DropdownMenuTrigger title="Objects" :disabled="!scene.nodes.length && !scene.links.length"><WorkspaceIcon name="list" /><span class="sr-only">Objects</span></DropdownMenuTrigger>
         <DropdownMenuPortal>
@@ -729,35 +804,17 @@ defineExpose({ exporting, finishEditing: () => {
         @keyup.space="space = false"
         @blur="space = false"
       >
-        <BoardScene :scene="scene" :selection="selected" :editing="editing" :resize-edges="mode === 'select' && !space && !placement && !editing" />
+        <BoardScene :scene="scene" :selection="selected" :editing="editing" :branch-controls="canToggleBranches" :branch-motion="branchMotion" :resize-edges="mode === 'select' && !space && !placement && !editing" />
         <rect v-if="marquee" v-bind="marquee" class="board-marquee" />
-        <line
-          v-if="connectorDrag?.end"
-          :x1="connectorDrag.port.origin.x"
-          :y1="connectorDrag.port.origin.y"
-          :x2="connectorDrag.end.x"
-          :y2="connectorDrag.end.y"
-          class="board-connector-draft"
-        />
-        <g v-if="visibleTarget" class="board-connector-ports" aria-hidden="true">
-          <circle
-            v-for="{ name, pin } in boardPorts(visibleTarget.node)"
-            :key="name"
-            :data-port="name"
-            :class="{ 'board-connector-port-active': name === visibleTarget.name }"
-            :cx="pin.x"
-            :cy="pin.y"
-            :r="(name === visibleTarget.name ? 6 : 4) / screenPoint(pin).scale"
-          />
-        </g>
+        <path v-if="connectorDraft" :d="connectorDraft.path" class="board-connector-draft" aria-hidden="true" />
         <line v-if="guides.x !== undefined" :x1="guides.x" :x2="guides.x" :y1="viewport.y" :y2="viewport.y + viewport.height" class="board-alignment" />
         <line v-if="guides.y !== undefined" :x1="viewport.x" :x2="viewport.x + viewport.width" :y1="guides.y" :y2="guides.y" class="board-alignment" />
       </svg>
 
       <p v-if="placement || mode === 'connect'" class="board-stage-hint" role="status">
-        {{ placement ? "Click to place, or press Enter to place near the center." : mode === "connect" ? (connection ? "Select the destination shape." : "Select the starting shape.") : "Choose a tool to add something to the Board." }}
+        {{ placement ? "Click to place, or press Enter to place near the center." : mode === "connect" ? (connection ? "Select the destination shape." : "Drag from any point to draw a line.") : "Choose a tool to add something to the Board." }}
       </p>
-      <div v-if="!scene.nodes.length && !placement && mode === 'select'" class="board-blank-actions">
+      <div v-if="!scene.nodes.length && !scene.links.length && !placement && mode === 'select'" class="board-blank-actions">
         <button type="button" @click="openTemplates">Browse templates</button>
       </div>
 
@@ -855,7 +912,7 @@ defineExpose({ exporting, finishEditing: () => {
               </DropdownMenuItem>
               <DropdownMenuItem v-if="selectedObject.parentId" class="editor-menu-item" :disabled="!siblingPosition.up" @select="canvas.reorder(selectedObject!.id, -1)">Move branch up</DropdownMenuItem>
               <DropdownMenuItem v-if="selectedObject.parentId" class="editor-menu-item" :disabled="!siblingPosition.down" @select="canvas.reorder(selectedObject!.id, 1)">Move branch down</DropdownMenuItem>
-              <DropdownMenuItem v-if="hasChildren" class="editor-menu-item" @select="canvas.collapse()">
+              <DropdownMenuItem v-if="hasChildren" class="editor-menu-item" @select="toggleBranch()">
                 {{ selectedObject.collapsed ? "Expand" : "Collapse" }}
               </DropdownMenuItem>
               <DropdownMenuItem v-if="selectedObject.parentId" class="editor-menu-item" @select="canvas.reparent(selectedObject!.id)">
@@ -871,24 +928,31 @@ defineExpose({ exporting, finishEditing: () => {
           <DropdownMenuTrigger>Route</DropdownMenuTrigger>
           <DropdownMenuPortal>
             <DropdownMenuContent class="editor-menu board-object-menu" :side-offset="5">
-              <DropdownMenuItem class="editor-menu-item" :disabled="(selectedObject.bends?.length ?? 0) >= 16" @select="changeBends()">Add bend</DropdownMenuItem>
-              <DropdownMenuItem class="editor-menu-item" :disabled="!selectedObject.bends?.length" @select="changeBends(true)">Reset to automatic</DropdownMenuItem>
-              <DropdownMenuItem v-for="node in scene.nodes" :key="'from:' + node.id" class="editor-menu-item" :disabled="selectedObject.from === node.id" @select="reconnect('from', node.id)">Start at {{ node.text || node.kind }}</DropdownMenuItem>
-              <DropdownMenuItem v-for="node in scene.nodes" :key="'to:' + node.id" class="editor-menu-item" :disabled="selectedObject.to === node.id" @select="reconnect('to', node.id)">End at {{ node.text || node.kind }}</DropdownMenuItem>
+              <DropdownMenuItem v-if="canEditBends" class="editor-menu-item" :disabled="(selectedObject.bends?.length ?? 0) >= 16" @select="changeBends()">Add bend</DropdownMenuItem>
+              <DropdownMenuItem v-if="canEditBends" class="editor-menu-item" :disabled="!selectedObject.bends?.length" @select="changeBends(true)">Reset to automatic</DropdownMenuItem>
+              <DropdownMenuItem v-for="node in scene.nodes" :key="'from:' + node.id" class="editor-menu-item" :disabled="endpointNodeId(selectedObject.from) === node.id" @select="reconnect('from', node.id)">Start at {{ node.text || node.kind }}</DropdownMenuItem>
+              <DropdownMenuItem v-for="node in scene.nodes" :key="'to:' + node.id" class="editor-menu-item" :disabled="endpointNodeId(selectedObject.to) === node.id" @select="reconnect('to', node.id)">End at {{ node.text || node.kind }}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenuPortal>
         </DropdownMenuRoot>
         <button type="button" aria-label="Delete selected objects" title="Delete" @click="canvas.remove()"><WorkspaceIcon name="trash" /></button>
       </div>
       <button
-        v-if="branchToggle && !editing && !dragging && !placement && mode === 'select'"
+        v-for="{ node, count, side, style, selected: selectedBranch } in branchToggles"
+        :key="node.id"
         type="button"
         class="board-node-handle board-branch-toggle"
-        :style="branchToggle"
-        :aria-expanded="!selectedNode?.collapsed"
-        :aria-label="selectedNode?.collapsed ? 'Expand branch' : 'Collapse branch'"
-        @click="canvas.collapse()"
-      >{{ selectedNode?.collapsed ? "›" : "‹" }}</button>
+        :style="style"
+        :tabindex="node.collapsed || selectedBranch ? 0 : -1"
+        :aria-expanded="!node.collapsed"
+        :aria-label="(node.collapsed ? 'Expand' : 'Collapse') + ' branch for ' + (node.text || 'untitled topic') + ' (' + count + (count === 1 ? ' descendant)' : ' descendants)')"
+        @focus="focusedBranch = node.id"
+        @blur="focusedBranch = undefined"
+        @click="toggleBranch(node.id)"
+      >
+        <span v-if="node.collapsed" aria-hidden="true">{{ count }}</span>
+        <WorkspaceIcon v-else name="chevron" :style="{ rotate: side < 0 ? '-90deg' : '90deg' }" />
+      </button>
       <button
         v-for="handle in geometryHandles"
         :key="handle.id"

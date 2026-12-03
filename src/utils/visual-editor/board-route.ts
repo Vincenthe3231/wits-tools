@@ -2,6 +2,7 @@
 import type { PlacedNode, Point } from "./board";
 
 const CLEARANCE = 18;
+export type BoardRoutePin = { pin: Point; exit: Point };
 
 // Port names persist independently of the shape's current position and dimensions.
 export const BOARD_PORTS = [
@@ -45,9 +46,12 @@ function simplify(points: Point[]) {
   return result;
 }
 
-export function orthogonalRoute(source: PlacedNode, target: PlacedNode, nodes: PlacedNode[], bends?: Point[], fromPort?: BoardPort, toPort?: BoardPort) {
-  const starts = boardPorts(source).filter(({ name }) => !fromPort || name === fromPort);
-  const ends = boardPorts(target).filter(({ name }) => !toPort || name === toPort);
+export function orthogonalRoute(source: Point | PlacedNode, target: Point | PlacedNode, nodes: PlacedNode[],
+  bends?: Point[], fromPort?: BoardPort, toPort?: BoardPort, anchors?: { from?: BoardRoutePin; to?: BoardRoutePin }) {
+  const ports = (point: Point | PlacedNode, port?: BoardPort) => "id" in point
+    ? boardPorts(point).filter(({ name }) => !port || name === port) : [{ pin: point, exit: point }];
+  const starts = anchors?.from ? [anchors.from] : ports(source, fromPort);
+  const ends = anchors?.to ? [anchors.to] : ports(target, toPort);
   // Explicit waypoints are retained verbatim. Orthogonal segments bridge the saved points.
   if (bends?.length) {
     const nearest = (options: typeof starts, point: Point) =>
@@ -63,11 +67,12 @@ export function orthogonalRoute(source: PlacedNode, target: PlacedNode, nodes: P
   }
 
   // Test elbows and lanes beside the nearest obstacles, then prefer a clear and short route.
-  const obstacles = nodes.filter((node) => node.id !== source.id && node.id !== target.id);
-  const startingObstacles = [target, ...obstacles];
-  const endingObstacles = [source, ...obstacles];
+  const obstacles = nodes.filter((node) => node !== source && node !== target);
+  const startingObstacles = "id" in target ? [target, ...obstacles] : obstacles;
+  const endingObstacles = "id" in source ? [source, ...obstacles] : obstacles;
   const middle = { x: (source.x + target.x) / 2, y: (source.y + target.y) / 2 };
-  const boxes = [source, target, ...obstacles.slice().sort((a, b) => distance(a, middle) - distance(b, middle)).slice(0, 6)];
+  const boxes = [source, target, ...obstacles.slice().sort((a, b) => distance(a, middle) - distance(b, middle)).slice(0, 6)]
+    .filter((point): point is PlacedNode => "id" in point);
   const xs = boxes.flatMap((box) => [box.x - box.width / 2 - CLEARANCE, box.x + box.width / 2 + CLEARANCE]);
   const ys = boxes.flatMap((box) => [box.y - box.height / 2 - CLEARANCE, box.y + box.height / 2 + CLEARANCE]);
   let best: Point[] = [];

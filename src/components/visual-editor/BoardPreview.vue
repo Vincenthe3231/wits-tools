@@ -10,22 +10,23 @@ const props = defineProps(nodeViewProps);
 const objects = computed(() => props.node.attrs.objects as BoardObject[]);
 const scene = computed(() => boardScene(objects.value));
 const view = computed(() => boardViewBox(boardBounds(scene.value)));
+const hasArtwork = computed(() => Boolean(scene.value.nodes.length || scene.value.links.length));
 </script>
 
 <template>
   <!-- Double-click the drawing or use its keyboard-accessible edit action. -->
   <NodeViewWrapper
     class="board-preview"
-    :class="{ 'board-preview-blank': !scene.nodes.length }"
+    :class="{ 'board-preview-blank': !hasArtwork }"
     :data-board-preview="node.attrs.id"
     contenteditable="false"
     @dblclick="extension.options.openBoard(node.attrs.id)"
   >
-    <svg v-if="scene.nodes.length" class="board-preview-art" :viewBox="view" role="img" :aria-label="`Board with ${scene.nodes.length} visible objects`">
+    <svg v-if="hasArtwork" class="board-preview-art" :viewBox="view" role="img" aria-label="Board diagram">
       <BoardScene :scene="scene" />
     </svg>
     <button type="button" class="board-edit-button" @click="extension.options.openBoard(node.attrs.id)">
-      {{ scene.nodes.length ? "Edit board" : "Open board" }}
+      {{ hasArtwork ? "Edit board" : "Open board" }}
     </button>
   </NodeViewWrapper>
 </template>
