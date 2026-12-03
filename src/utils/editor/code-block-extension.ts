@@ -6,6 +6,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 
 import { codeFenceAttributes, codeFenceInfo, fencedCode } from "../markdown-editor/code-fences";
+import { codeBlockHighlighting } from "./code-block-highlighting";
 
 // Extend the installed StarterKit node so older documents keep the same node type.
 function extendCodeBlock(codeBlock: TiptapNode, codeBlockView?: NodeViewRenderer, isReadOnly?: () => boolean) {
@@ -18,6 +19,10 @@ function extendCodeBlock(codeBlock: TiptapNode, codeBlockView?: NodeViewRenderer
     },
     addNodeView() {
       return codeBlockView ?? null;
+    },
+    addProseMirrorPlugins() {
+      const plugins = this.parent?.() ?? [];
+      return codeBlockView ? [...plugins, codeBlockHighlighting()] : plugins;
     },
     // Marked has already recognized code, including indented and nested fences.
     parseMarkdown(token, helpers) {
@@ -46,8 +51,36 @@ function extendCodeBlock(codeBlock: TiptapNode, codeBlockView?: NodeViewRenderer
     },
     addKeyboardShortcuts() {
       const inherited = this.parent?.();
+      const indent = (remove: boolean) => this.editor.commands.command(({ tr, dispatch }) => {
+        const { selection } = tr;
+        const { $from, $to } = selection;
+        if (!(selection instanceof TextSelection) || $from.parent !== $to.parent ||
+            $from.parent.type !== this.type) return false;
+        if (!dispatch) return true;
+        if (!remove && selection.empty) {
+          tr.insertText("  ");
+          return true;
+        }
+        const text = $from.parent.textContent;
+        const start = text.slice(0, $from.parentOffset).lastIndexOf("\n") + 1;
+        const end = $to.parentOffset;
+        const blockStart = $from.start();
+        const stepsBefore = tr.steps.length;
+        let offset = start;
+        for (const line of text.slice(start).split("\n")) {
+          if (offset >= end && offset !== start) break;
+          const position = tr.mapping.map(blockStart + offset);
+          const prefix = /^(?: {1,2}|\t)/.exec(line)?.[0];
+          if (!remove) tr.insertText("  ", position);
+          else if (prefix) tr.delete(position, position + prefix.length);
+          offset += line.length + 1;
+        }
+        return tr.steps.length > stepsBefore;
+      });
       return {
         ...inherited,
+        Tab: () => indent(false),
+        "Shift-Tab": () => indent(true),
         Enter: (context) => {
           const { editor } = context;
           const { empty, $from } = editor.state.selection;
@@ -59,7 +92,9 @@ function extendCodeBlock(codeBlock: TiptapNode, codeBlockView?: NodeViewRenderer
                 tr.delete($from.start() + closing.index, $from.pos);
                 const after = tr.mapping.map($from.after());
                 const paragraph = editor.schema.nodes.paragraph;
-                if (tr.doc.resolve(after).nodeAfter?.type !== paragraph) tr.insert(after, paragraph.create());
+                if (tr.doc.resolve(after).nodeAfter?.type !== paragraph) {
+                  tr.insert(after, paragraph.create({ codeContinuation: after === tr.doc.content.size }));
+                }
                 tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView();
                 return true;
               });
@@ -90,7 +125,7 @@ export const CodeContinuation = Extension.create({
     return [new Plugin({
       appendTransaction(transactions, _previous, state) {
         if (state.doc.lastChild?.type.name === "codeBlock" && transactions.some((transaction) => transaction.docChanged)) {
-          return state.tr.insert(state.doc.content.size, state.schema.nodes.paragraph.create());
+          return state.tr.insert(state.doc.content.size, state.schema.nodes.paragraph.create({ codeContinuation: true }));
         }
       },
     })];

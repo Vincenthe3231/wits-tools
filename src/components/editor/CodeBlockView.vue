@@ -35,7 +35,7 @@ function commitTitle(event: Event) {
 }
 
 // Line numbers live beside the editable code so they never become part of a selection or copy.
-const lineNumbers = computed(() => props.node.textContent.split("\n").map((_, index) => index + 1).join("\n"));
+const lineCount = computed(() => props.node.textContent.split("\n").length);
 
 async function copyCode() {
   try {
@@ -87,7 +87,9 @@ async function copyCode() {
 
     <!-- Keep the content DOM mounted when the code is collapsed. -->
     <div v-show="expanded" :id="bodyId" class="code-block-body" :class="{ 'code-block-wrapped': wrap }">
-      <span v-if="!wrap" class="code-line-numbers" contenteditable="false" aria-hidden="true">{{ lineNumbers }}</span>
+      <div v-if="!wrap" class="code-line-numbers" contenteditable="false" aria-hidden="true">
+        <div v-for="number in lineCount" :key="number">{{ number }}</div>
+      </div>
       <AppScrollArea class="code-body-scroll" orientation="horizontal" :disabled="wrap">
         <pre><NodeViewContent as="code" :class="'language-' + language" /></pre>
       </AppScrollArea>
@@ -97,6 +99,12 @@ async function copyCode() {
 
 <style scoped>
 .markdown-code-block {
+  --code-keyword: light-dark(#6b276e, #e2a7ed);
+  --code-type: light-dark(#24558a, #a2cbff);
+  --code-name: light-dark(#185755, #8bdbd4);
+  --code-string: light-dark(#3e5c23, #b9d88a);
+  --code-literal: light-dark(#873d19, #ffbe90);
+  --code-operator: light-dark(#495477, #bdc8f4);
   min-width: 0;
   border: 1px solid var(--workspace-edge, var(--text-muted));
   border-radius: 0.65rem;
@@ -157,7 +165,6 @@ async function copyCode() {
 .code-line-numbers {
   flex: none;
   color: var(--text-muted);
-  white-space: pre;
   text-align: end;
   user-select: none;
 }
@@ -188,6 +195,14 @@ async function copyCode() {
   white-space: inherit !important;
   overflow-wrap: inherit;
 }
+
+.code-block-body :deep(.code-token-keyword) { color: var(--code-keyword); }
+.code-block-body :deep(.code-token-type) { color: var(--code-type); }
+.code-block-body :deep(.code-token-name) { color: var(--code-name); }
+.code-block-body :deep(.code-token-string) { color: var(--code-string); }
+.code-block-body :deep(.code-token-literal) { color: var(--code-literal); }
+.code-block-body :deep(.code-token-operator) { color: var(--code-operator); }
+.code-block-body :deep(.code-token-comment) { color: var(--text-muted); }
 
 .code-block-wrapped pre {
   width: auto;

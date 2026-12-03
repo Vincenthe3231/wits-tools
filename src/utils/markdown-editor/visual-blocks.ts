@@ -3,9 +3,10 @@ import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
 import { Fragment, Slice, type Node, type ResolvedPos } from "@tiptap/pm/model";
 import { Selection, type Transaction } from "@tiptap/pm/state";
-import { ReplaceStep } from "@tiptap/pm/transform";
+import { ReplaceStep, Transform } from "@tiptap/pm/transform";
 
 import { headingFoldsKey, headingSection } from "./heading-sections";
+import { parseVisualMarkdown } from "./markdown-format";
 
 // Use a common catalog so slash insertion and block conversion offer the same types.
 export const blockActions = [
@@ -99,9 +100,14 @@ function validateMarkdownBlocks(editor: Editor, doc: Node): string | undefined {
       return UNSAFE_EDIT;
     }
     const exported = markdown.serialize(doc.toJSON());
-    const parsed = editor.schema.nodeFromJSON(markdown.parse(exported));
+    const parsed = editor.schema.nodeFromJSON(parseVisualMarkdown(markdown, exported));
     const reopened = parsed.childCount ? parsed : editor.schema.topNodeType.createAndFill();
-    if (!reopened?.eq(doc)) {
+    // The continuation flag only controls whether an unused caret row is saved.
+    const comparable = new Transform(doc);
+    doc.descendants((node, pos) => {
+      if (node.attrs.codeContinuation) comparable.setNodeAttribute(pos, "codeContinuation", false);
+    });
+    if (!reopened?.eq(comparable.doc)) {
       return UNSAFE_EDIT;
     }
   } catch {

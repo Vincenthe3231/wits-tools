@@ -13,6 +13,7 @@ import { editBlock } from "../markdown-editor/editor-block-actions";
 import { activeBlock, type Block, type BlockValidator } from "../markdown-editor/visual-blocks";
 import { HeadingSections } from "../markdown-editor/heading-sections";
 import { CodeContinuation, starterKitWithCodeBlocks } from "../editor/code-block-extension";
+import { ParagraphIndent } from "../editor/paragraph-indent";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -152,6 +153,7 @@ export const visualExtensions = (
   TableEditing,
   HeadingSections,
   CodeContinuation,
+  ParagraphIndent,
   DocumentImage,
   BoardBlock.configure(openBoard ? { openBoard, preview } : {}),
 ];

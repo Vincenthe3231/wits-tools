@@ -27,6 +27,56 @@ function check(markdown: string) {
 
 describe("Visual Markdown compatibility", () => {
   test.each([
+    "\n\n", "\n\nHello", "Hello\n\n", "Hello\n\nWorld", "Hello\n\n\n\nWorld",
+    "Hello\n  \nWorld", "```js\nfirst\n\nlast\n```\n\n", "&nbsp;\n\nHello",
+  ])(
+    "opens Markdown with blank lines or a legacy empty paragraph: %j",
+    (markdown) => expect(check(markdown)).toHaveProperty("content"),
+  );
+
+  test("saves empty paragraphs as blank lines around edited text", () => {
+    const original = "\n\nHello\n\n\n\nWorld\n\n";
+    const parsed = check(original);
+    if (!("content" in parsed)) throw new Error(parsed.reason);
+    const editor = new Editor({ element: null, extensions: markdownExtensions(), content: parsed.content });
+    try {
+      expect(serializeVisualMarkdown(editor)).toBe(original);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  test("keeps text on the eighth logical row after seven leading line breaks", () => {
+    const source = "\n".repeat(7) + "Text on line eight";
+    const parsed = check(source);
+    if (!("content" in parsed)) throw new Error(parsed.reason);
+    expect(parsed.content.content?.slice(0, 7)).toEqual(
+      Array.from({ length: 7 }, () => ({ type: "paragraph" })),
+    );
+    expect(parsed.content.content?.[7]?.content?.[0]?.text).toBe("Text on line eight");
+    const editor = new Editor({ element: null, extensions: markdownExtensions(), content: parsed.content });
+    try {
+      expect(serializeVisualMarkdown(editor)).toBe(source);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  test("preserves paragraph indentation below a code block when saving and reopening", () => {
+    const text = "\u00a0\u00a0Indented";
+    const markdown = "```plaintext\nexample\n```\n\n" + text;
+    const editor = new Editor({ element: null, extensions: markdownExtensions(), content: { type: "doc", content: [{ type: "paragraph" }] } });
+    try {
+      const parsed = editor.markdown!.parse(markdown);
+      const saved = editor.markdown!.serialize(parsed);
+      const reopened = editor.markdown!.parse(saved);
+      expect(reopened.content?.[1]?.content?.[0]?.text).toBe(text);
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  test.each([
     "",
     // Exercise standalone, inline, and reference images through the round-trip guard.
     "![Screenshot](./screenshots/example.png)",
@@ -94,11 +144,27 @@ describe("Visual Markdown compatibility", () => {
       extensions: markdownExtensions(),
       content: { type: "doc", content: [
         { type: "codeBlock", attrs: { language: "yaml" }, content: [{ type: "text", text: "key: value" }] },
-        { type: "paragraph" },
+        { type: "paragraph", attrs: { codeContinuation: true } },
       ] },
     });
     try {
       expect(serializeVisualMarkdown(editor)).toBe("```yaml\nkey: value\n```");
+    } finally {
+      editor.destroy();
+    }
+  });
+
+  test.each([1, 2, 3, 4])("keeps %i explicit empty rows after a closing code fence", (rows) => {
+    const source = "```.env\nVALUE=1\nSECOND=2\n\n```" + "\n".repeat(rows);
+    const parsed = check(source);
+    if (!("content" in parsed)) throw new Error(parsed.reason);
+    expect(parsed.content.content?.[0]?.content?.[0]?.text).toBe("VALUE=1\nSECOND=2\n");
+    expect(parsed.content.content?.slice(1)).toEqual(
+      Array.from({ length: rows }, () => ({ type: "paragraph" })),
+    );
+    const editor = new Editor({ element: null, extensions: markdownExtensions(), content: parsed.content });
+    try {
+      expect(serializeVisualMarkdown(editor)).toBe(source);
     } finally {
       editor.destroy();
     }

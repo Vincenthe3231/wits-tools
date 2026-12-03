@@ -432,6 +432,11 @@ defineExpose({
   content: "";
 }
 
+.visual-content :deep(.tiptap > p:has(> br.ProseMirror-trailingBreak:only-child)) {
+  min-block-size: 1lh;
+  margin-block: 0;
+}
+
 .visual-content :deep(:is(h1, h2, h3, h4, h5, h6)) {
   font-weight: 650;
   line-height: 1.3;

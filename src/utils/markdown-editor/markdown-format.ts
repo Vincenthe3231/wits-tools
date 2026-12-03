@@ -1,5 +1,5 @@
 /** Configures the Visual Markdown schema and checks whether files can be edited safely. */
-import { Editor, type JSONContent, type NodeViewRenderer } from "@tiptap/core";
+import { Editor, type JSONContent, type NodeConfig, type NodeViewRenderer } from "@tiptap/core";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import { Markdown } from "@tiptap/markdown";
@@ -8,8 +8,10 @@ import { Marked } from "marked";
 import { VisualImage } from "./visual-image";
 import { HeadingSections } from "./heading-sections";
 import { CodeContinuation, starterKitWithCodeBlocks } from "../editor/code-block-extension";
+import { ParagraphIndent } from "../editor/paragraph-indent";
 
 const lexer = new Marked({ gfm: true });
+const isEmptyParagraph = (block: JSONContent) => block.type === "paragraph" && !block.content?.length;
 
 const sourceOnly = new Map([
   ["html", "raw HTML"],
@@ -22,23 +24,40 @@ function visualStarterKit(codeBlockView?: NodeViewRenderer, isReadOnly?: () => b
   return starterKitWithCodeBlocks(codeBlockView, isReadOnly).extend({
     addExtensions() {
       return (this.parent?.() ?? []).map((extension) => {
+        if (extension.name === "doc") {
+          return extension.extend({
+            renderMarkdown(node, helpers) {
+              const blocks = node.content ?? [];
+              const first = blocks.findIndex((block) => !isEmptyParagraph(block));
+              if (first < 0) return "";
+              let end = blocks.length;
+              while (end > first && isEmptyParagraph(blocks[end - 1])) end--;
+              const afterFence = blocks[end - 1]?.type === "codeBlock";
+              const body = helpers.renderChildren(blocks.slice(first, afterFence ? end : undefined), "\n\n");
+              return "\n".repeat(first) + body + (afterFence ? "\n".repeat(blocks.length - end) : "");
+            },
+          });
+        }
         if (extension.name === "paragraph") {
           return extension.extend({
+            addAttributes() {
+              return { codeContinuation: { default: false, rendered: false } };
+            },
             // The default paragraph parser unwraps lone images for block image schemas.
             parseMarkdown(token, helpers) {
               const tokens = token.tokens ?? [];
               if (tokens.length === 1 && tokens[0].type === "image") {
                 return helpers.createNode("paragraph", undefined, helpers.parseInline(tokens));
               }
-              return this.parent?.(token, helpers) ?? null;
+              return this.parent?.(token, helpers) ?? [];
             },
             renderMarkdown(node, helpers, context) {
-              // An empty paragraph moved to the start of the document needs an explicit marker.
+              // The document renderer's paragraph separators already preserve top-level blank lines.
               return !node.content?.length && context.parentType === "doc"
-                ? "&nbsp;"
+                ? ""
                 : (this.parent?.(node, helpers, context) ?? "");
             },
-          });
+          } satisfies Partial<NodeConfig>);
         }
         if (extension.name === "heading") {
           return extension.extend({
@@ -92,6 +111,7 @@ export function serializeVisualMarkdown(editor: Editor) {
   const doc = editor.state.doc;
   const content: JSONContent = doc.toJSON();
   if (doc.childCount > 1 && doc.lastChild?.type.name === "paragraph" && !doc.lastChild.childCount &&
+      doc.lastChild.attrs.codeContinuation &&
       doc.child(doc.childCount - 2).type.name === "codeBlock") {
     content.content?.pop();
   }
@@ -122,6 +142,7 @@ export function markdownExtensions(codeBlockView?: NodeViewRenderer, isReadOnly?
     Markdown,
     HeadingSections,
     CodeContinuation,
+    ParagraphIndent,
   ];
 }
 
@@ -132,6 +153,35 @@ export type VisualIssue = {
 };
 
 type VisualContent = { content: JSONContent } | VisualIssue;
+
+// Leading newlines each occupy a Source row. Tiptap's default parser counts pairs.
+export function parseVisualMarkdown(manager: NonNullable<Editor["markdown"]>, source: string): JSONContent {
+  const leading = /^(?:[ \t]*\r?\n)+/.exec(source)?.[0];
+  if (leading?.length === source.length) return manager.parse(source);
+  const content = manager.parse(source.slice(leading?.length ?? 0));
+  let blocks = content.content ?? [];
+  let end = blocks.length;
+  while (end > 0 && isEmptyParagraph(blocks[end - 1])) end--;
+  if (blocks[end - 1]?.type === "codeBlock") {
+    const tokens = lexer.lexer(source);
+    const last = tokens[tokens.length - 1];
+    const code = last?.type === "space" ? tokens[tokens.length - 2] : last;
+    if (code?.type === "code") {
+      const raw = code.raw + (last.type === "space" ? last.raw : "");
+      const opening = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(raw)?.[1];
+      const closing = /\n {0,3}(`{3,}|~{3,})[ \t]*((?:\r?\n[ \t]*)*)$/.exec(raw);
+      if (opening && closing && closing[1][0] === opening[0] && closing[1].length >= opening.length) {
+        const rows = closing[2].match(/\n/g)?.length ?? 0;
+        blocks = [...blocks.slice(0, end), ...Array.from({ length: rows }, () => ({ type: "paragraph" }))];
+      }
+    }
+  }
+  const rows = leading?.match(/\n/g)?.length ?? 0;
+  return {
+    ...content,
+    content: [...Array.from({ length: rows }, () => ({ type: "paragraph" })), ...blocks],
+  };
+}
 
 // A leading dash rule is Markdown unless a closing fence surrounds YAML-like metadata.
 function hasFrontMatter(source: string) {
@@ -154,7 +204,8 @@ export function checkedVisualContent(editor: Editor, markdown: string): VisualCo
 
   try {
     let unsupported: string | undefined;
-    lexer.walkTokens(lexer.lexer(source), (token) => {
+    const sourceTokens = lexer.lexer(source);
+    lexer.walkTokens(sourceTokens, (token) => {
       unsupported ??= sourceOnly.get(token.type);
     });
     if (unsupported) {
@@ -166,7 +217,7 @@ export function checkedVisualContent(editor: Editor, markdown: string): VisualCo
       return { code: "visualRoundTripFailed", reason: "The Visual editor could not load." };
     }
 
-    const content = manager.parse(source);
+    const content = parseVisualMarkdown(manager, source);
     const doc = editor.schema.nodeFromJSON(content);
     if (doc.childCount > 0) {
       doc.check();
@@ -175,7 +226,10 @@ export function checkedVisualContent(editor: Editor, markdown: string): VisualCo
     const serialized = manager.serialize(content);
     // Compare independently rendered Markdown, including link targets and task states.
     // These HTML strings are only compared, never inserted into the page.
-    if (lexer.parse(source) === lexer.parse(serialized)) {
+    // Older versions used a standalone entity for an empty top-level paragraph.
+    const comparableSource = sourceTokens.filter((token) =>
+      token.type !== "paragraph" || !/^(?:&nbsp;|\u00a0)$/.test(token.text));
+    if (lexer.parser(comparableSource) === lexer.parse(serialized)) {
       return { content };
     }
   } catch {

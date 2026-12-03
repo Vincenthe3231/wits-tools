@@ -1,7 +1,7 @@
 <!-- Hosts CodeMirror and handles editing and clipboard actions in Markdown source. -->
 <script setup lang="ts">
 import { onMounted, onScopeDispose, ref, watch } from "vue";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { EditorState, Prec, Transaction } from "@codemirror/state";
@@ -145,7 +145,7 @@ onMounted(() => {
       highlightActiveLine(),
       history(),
       Prec.high(keymap.of([{ key: "Enter", run: completeCodeFence }])),
-      keymap.of([...defaultKeymap, ...historyKeymap]),
+      keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
       markdown({
         base: markdownLanguage,
         codeLanguages: sourceCodeLanguage,
