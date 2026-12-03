@@ -101,13 +101,13 @@ button:disabled {
   --field-focus-fill: var(--accent-strong);
   --field-focus-text: var(--text-on-accent);
   outline: none;
-  background-color: var(--field-focus-fill);
-  color: var(--field-focus-text);
-  caret-color: var(--field-focus-text);
+  background-color: var(--field-focus-fill-override, var(--field-focus-fill));
+  color: var(--field-focus-text-override, var(--field-focus-text));
+  caret-color: var(--field-focus-text-override, var(--field-focus-text));
 }
 
 :root :is(input, textarea):enabled:focus::placeholder {
-  color: var(--field-focus-text);
+  color: var(--field-focus-text-override, var(--field-focus-text));
   opacity: 0.85;
 }
 

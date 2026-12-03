@@ -1,22 +1,18 @@
 <!-- Gives both rich-text editors in-canvas code controls while ProseMirror owns the code text. -->
 <script setup lang="ts">
-import { computed, ref, useId, watch } from "vue";
+import { computed, ref, useId } from "vue";
 import { NodeViewContent, NodeViewWrapper, nodeViewProps } from "@tiptap/vue-3";
-import {
-  ComboboxAnchor, ComboboxContent, ComboboxEmpty, ComboboxInput,
-  ComboboxItem, ComboboxItemIndicator, ComboboxPortal, ComboboxRoot, ComboboxTrigger, ComboboxViewport,
-} from "reka-ui";
 
 import { codeLanguageOptions } from "../../const/markdown-editor/code-languages";
 import { notify } from "../../composables/use-notifications";
 import WorkspaceIcon from "../ui/WorkspaceIcon.vue";
+import AppScrollArea from "../ui/AppScrollArea.vue";
+import AppSearchDropdown from "../ui/AppSearchDropdown.vue";
 
 const props = defineProps(nodeViewProps);
 const bodyId = useId();
 const expanded = ref(true);
 const wrap = ref(false);
-const pickerOpen = ref(false);
-const query = ref("");
 
 // Keep arbitrary Markdown language tags and any metadata from the original fence.
 const info = computed(() => String(props.node.attrs.language ?? ""));
@@ -26,15 +22,6 @@ const locked = computed(() => props.extension.options.isReadOnly?.() ?? !props.e
 const choices = computed(() => codeLanguageOptions.some((option) => option.value === language.value)
   ? codeLanguageOptions
   : [{ value: language.value, label: language.value, search: language.value.toLowerCase() }, ...codeLanguageOptions]);
-const filtered = computed(() => {
-  const words = query.value.toLowerCase().trim().split(/\s+/).map((word) => word.replace(/^\./, ""));
-  return choices.value.filter((option) => words.every((word) => option.search.includes(word) || option.value.includes(word)));
-});
-const languageLabel = computed(() => choices.value.find((option) => option.value === language.value)?.label ?? language.value);
-
-watch(pickerOpen, (open) => {
-  if (open) query.value = "";
-});
 
 function chooseLanguage(value: unknown) {
   if (typeof value !== "string" || locked.value || value === language.value) return;
@@ -86,39 +73,13 @@ async function copyCode() {
       />
 
       <div class="code-block-actions" role="group" aria-label="Code block actions">
-        <ComboboxRoot
-          v-model:open="pickerOpen"
+        <AppSearchDropdown
           :model-value="language"
+          :options="choices"
           :disabled="locked"
-          ignore-filter
-          open-on-click
-          open-on-focus
+          label="Code block language"
           @update:model-value="chooseLanguage"
-        >
-          <ComboboxAnchor class="code-language-anchor">
-            <ComboboxInput
-              :model-value="pickerOpen ? query : languageLabel"
-              :placeholder="pickerOpen ? 'Search languages…' : languageLabel"
-              :display-value="() => languageLabel"
-              aria-label="Code block language"
-              @input="query = ($event.target as HTMLInputElement).value"
-            />
-            <ComboboxTrigger as-child>
-              <button type="button" tabindex="-1" aria-label="Show code languages"><WorkspaceIcon name="chevron" /></button>
-            </ComboboxTrigger>
-          </ComboboxAnchor>
-          <ComboboxPortal>
-            <ComboboxContent class="app-dropdown code-language-popup" position="popper" align="end" :side-offset="5">
-              <ComboboxViewport>
-                <ComboboxEmpty class="code-language-empty">No matching languages</ComboboxEmpty>
-                <ComboboxItem v-for="option in filtered" :key="option.value" class="app-dropdown-item" :value="option.value">
-                  {{ option.label }}
-                  <ComboboxItemIndicator aria-hidden="true">✓</ComboboxItemIndicator>
-                </ComboboxItem>
-              </ComboboxViewport>
-            </ComboboxContent>
-          </ComboboxPortal>
-        </ComboboxRoot>
+        />
         <button type="button" :aria-pressed="wrap" @click="wrap = !wrap">Wrap</button>
         <button type="button" aria-label="Copy code" @click="copyCode">Copy</button>
       </div>
@@ -127,7 +88,9 @@ async function copyCode() {
     <!-- Keep the content DOM mounted when the code is collapsed. -->
     <div v-show="expanded" :id="bodyId" class="code-block-body" :class="{ 'code-block-wrapped': wrap }">
       <span v-if="!wrap" class="code-line-numbers" contenteditable="false" aria-hidden="true">{{ lineNumbers }}</span>
-      <pre><NodeViewContent as="code" :class="'language-' + language" /></pre>
+      <AppScrollArea class="code-body-scroll" orientation="horizontal" :disabled="wrap">
+        <pre><NodeViewContent as="code" :class="'language-' + language" /></pre>
+      </AppScrollArea>
     </div>
   </NodeViewWrapper>
 </template>
@@ -143,8 +106,7 @@ async function copyCode() {
 
 /* Let the header wrap on narrow canvases while keeping language and actions beside the name. */
 .code-block-header,
-.code-block-actions,
-.code-language-anchor {
+.code-block-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -164,8 +126,7 @@ async function copyCode() {
   font-size: 0.875rem;
 }
 
-.code-block-name::placeholder,
-.code-language-anchor input::placeholder {
+.code-block-name::placeholder {
   color: var(--text-muted);
 }
 
@@ -180,35 +141,6 @@ async function copyCode() {
 
 .code-block-disclosure[aria-expanded="false"] svg {
   transform: rotate(-90deg);
-}
-
-.code-language-anchor {
-  flex-wrap: nowrap;
-  border-radius: 0.35rem;
-}
-
-.code-language-anchor input {
-  width: 10.5rem;
-  min-height: 2rem;
-  padding-inline: 0.4rem;
-  text-overflow: ellipsis;
-  font-size: 0.875rem;
-}
-
-.code-language-anchor button {
-  padding-inline: 0.25rem;
-}
-
-/* Portal the results so they can extend beyond the document canvas. */
-.code-language-popup {
-  min-width: min(12rem, calc(100vw - 1rem));
-  max-height: min(17rem, var(--reka-combobox-content-available-height, 17rem));
-  transform-origin: var(--reka-combobox-content-transform-origin);
-}
-
-.code-language-empty {
-  padding: 0.4rem 0.55rem;
-  color: var(--text-muted);
 }
 
 /* Align numbers and code by line height. Wrapped code uses the full width for text. */
@@ -228,12 +160,20 @@ async function copyCode() {
   user-select: none;
 }
 
-.code-block-body pre {
+.code-body-scroll {
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
+}
+
+.code-block-body pre {
+  width: max-content;
+  min-width: 100%;
   white-space: pre;
   font: inherit;
+}
+
+.code-block-body:not(.code-block-wrapped) pre {
+  padding-block-end: 0.5rem;
 }
 
 .code-block-body code {
@@ -244,6 +184,7 @@ async function copyCode() {
 }
 
 .code-block-wrapped pre {
+  width: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
