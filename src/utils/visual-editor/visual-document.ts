@@ -5,7 +5,6 @@ import TaskList from "@tiptap/extension-task-list";
 import { Fragment, type Node as DocumentNode, type ResolvedPos, type Schema } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { CellSelection, goToNextCell, tableEditing, tableNodes } from "@tiptap/pm/tables";
-import StarterKit from "@tiptap/starter-kit";
 
 import { EditorFailure } from "../../api/markdown-editor";
 import type { VisualDocument } from "../../api/visual-editor";
@@ -13,6 +12,7 @@ import { boardId, validBoardObjects } from "./board";
 import { editBlock } from "../markdown-editor/editor-block-actions";
 import { activeBlock, type Block, type BlockValidator } from "../markdown-editor/visual-blocks";
 import { HeadingSections } from "../markdown-editor/heading-sections";
+import { CodeContinuation, starterKitWithCodeBlocks } from "../editor/code-block-extension";
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
@@ -139,13 +139,19 @@ const BoardBlock = Node.create<{ openBoard: (id: string) => void; preview?: Node
   },
 });
 
-export const visualExtensions = (openBoard?: (id: string) => void, preview?: NodeViewRenderer) => [
-  StarterKit.configure({ link: { openOnClick: false }, trailingNode: false }),
+export const visualExtensions = (
+  openBoard?: (id: string) => void,
+  preview?: NodeViewRenderer,
+  codeBlockView?: NodeViewRenderer,
+  isReadOnly?: () => boolean,
+) => [
+  starterKitWithCodeBlocks(codeBlockView, isReadOnly).configure({ link: { openOnClick: false }, trailingNode: false }),
   TaskList,
   TaskItem.configure({ nested: true }),
   ...tableExtensions,
   TableEditing,
   HeadingSections,
+  CodeContinuation,
   DocumentImage,
   BoardBlock.configure(openBoard ? { openBoard, preview } : {}),
 ];

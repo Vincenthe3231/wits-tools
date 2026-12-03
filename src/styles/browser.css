@@ -153,8 +153,7 @@
   color: var(--text-muted);
 }
 
-.private-browser button:focus-visible,
-.browser-address-form input:focus-visible {
+.private-browser button:focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: -2px;
 }

@@ -1,5 +1,16 @@
 /* Shares rich-text spacing and block gutter geometry across the two editors. */
 
+/* Keep Markdown commands above the writing area in both Source and Formatted modes. */
+.markdown-format-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--surface-selected);
+}
+
 /* Fill the available pane while leaving room for block controls and list markers. */
 .editor-writing-surface {
   display: flex;

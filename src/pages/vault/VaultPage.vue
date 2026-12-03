@@ -286,7 +286,7 @@ button {
   justify-self: start;
 }
 
-button:focus-visible, input:focus-visible {
+button:focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 3px;
 }

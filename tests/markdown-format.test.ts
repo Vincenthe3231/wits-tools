@@ -6,6 +6,7 @@ import {
   checkedVisualContent,
   formatVisualMarkdown,
   markdownExtensions,
+  serializeVisualMarkdown,
 } from "../src/utils/markdown-editor/markdown-format";
 
 import { activeBlock, moveBlock } from "../src/utils/markdown-editor/visual-blocks";
@@ -36,6 +37,14 @@ describe("Visual Markdown compatibility", () => {
     "- [ ] Draft\n- [x] Done\n",
     "> A quote\n\n2. Second\n3. Third\n",
     "```js\nconst sample = '<strong>';\n```\n",
+    "```.env\nPORT=3000\n```\n",
+    "```yaml\nname: Example\n```\n",
+    "```plaintext\n\n```\n",
+    "~~~markdown\n```js\nconsole.log(1);\n```\n~~~\n",
+    "**Bold**, *italic*, and `**literal**` stay distinct.\n",
+    "__Bold__ and _italic_ use the same Markdown formatting.\n",
+    "**Bold with `code`** and *italic with `code`*.\n",
+    "  ```yaml\n  key: value\n  ```\n",
     "\uFEFF# Windows\r\n\r\nFirst paragraph.\r\n",
     "---",
     "---\n",
@@ -64,6 +73,35 @@ describe("Visual Markdown compatibility", () => {
     expect(formatVisualMarkdown("# Changed\n\nBody", "\uFEFF# Original\r\n")).toBe(
       "\uFEFF# Changed\r\n\r\nBody",
     );
+  });
+
+  test("round-trips code block captions without changing code text or foreign metadata", () => {
+    const source = '```yaml linenos title="Example \\"one\\""\nname: value\n```';
+    const result = check(source);
+    expect(result).toHaveProperty("content");
+    if ("content" in result) {
+      expect(result.content.content?.[0]).toMatchObject({
+        type: "codeBlock",
+        attrs: { language: "yaml linenos", title: 'Example "one"' },
+        content: [{ type: "text", text: "name: value" }],
+      });
+    }
+  });
+
+  test("omits the unused continuation after a final code block when saving", () => {
+    const editor = new Editor({
+      element: null,
+      extensions: markdownExtensions(),
+      content: { type: "doc", content: [
+        { type: "codeBlock", attrs: { language: "yaml" }, content: [{ type: "text", text: "key: value" }] },
+        { type: "paragraph" },
+      ] },
+    });
+    try {
+      expect(serializeVisualMarkdown(editor)).toBe("```yaml\nkey: value\n```");
+    } finally {
+      editor.destroy();
+    }
   });
 });
 

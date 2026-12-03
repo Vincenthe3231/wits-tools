@@ -90,10 +90,32 @@ button:disabled {
   text-decoration: underline;
 }
 
-/* Show keyboard focus on controls and let each editor style its own writing surface. */
-:is(button, input, summary):focus-visible {
+/* Keep a keyboard outline on controls that do not accept typed text. */
+:is(button, summary, input:where([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"])):focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
+}
+
+/* Signal focus with the field's fill and text while its existing border stays in place. */
+:root :is(input, textarea):enabled:focus:not(:where([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"])) {
+  --field-focus-fill: var(--accent-strong);
+  --field-focus-text: var(--text-on-accent);
+  outline: none;
+  background-color: var(--field-focus-fill);
+  color: var(--field-focus-text);
+  caret-color: var(--field-focus-text);
+}
+
+:root :is(input, textarea):enabled:focus::placeholder {
+  color: var(--field-focus-text);
+  opacity: 0.85;
+}
+
+@media (forced-colors: active) {
+  :root :is(input, textarea):enabled:focus {
+    --field-focus-fill: Highlight;
+    --field-focus-text: HighlightText;
+  }
 }
 
 ::selection {

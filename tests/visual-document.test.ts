@@ -7,6 +7,21 @@ import { copyVisualBlock, starterTable, validateVisualDocument, visualExtensions
 
 const schema = getSchema(visualExtensions());
 
+// Native files with or without a code caption must use the same code block schema.
+test("opens legacy Visual code blocks and preserves a new caption and language", () => {
+  const content = {
+    type: "doc",
+    content: [
+      { type: "codeBlock", attrs: { language: "js" }, content: [{ type: "text", text: "const n = 1;" }] },
+      { type: "codeBlock", attrs: { language: "yaml", title: "Settings" }, content: [{ type: "text", text: "port: 3000" }] },
+    ],
+  };
+  expect(() => validateVisualDocument({ version: 1, content }, schema)).not.toThrow();
+  const nodes = schema.nodeFromJSON(content).toJSON().content;
+  expect(nodes[0].attrs).toMatchObject({ language: "js", title: "" });
+  expect(nodes[1]).toEqual(content.content[1]);
+});
+
 // Duplicating a container must renew nested Board IDs while preserving the diagrams.
 test("duplicates a nested Board into an independently editable block", () => {
   const objects = [{ id: "idea", kind: "topic", x: 0, y: 0, fill: "sage", text: "Release" }];

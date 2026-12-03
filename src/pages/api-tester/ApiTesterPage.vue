@@ -601,7 +601,7 @@ input, select, textarea {
   color: var(--text-primary);
 }
 
-:is(select, textarea, [role="tabpanel"]):focus-visible {
+:is(select, [role="tabpanel"]):focus-visible {
   outline: 2px solid var(--accent-strong);
   outline-offset: 2px;
 }

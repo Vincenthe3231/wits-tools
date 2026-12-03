@@ -54,6 +54,10 @@ Use Vue Sonner for the shared toast host and Reka UI for headless controls such 
 
 All UI work must use only components and UI packages already in the repository. Reuse or compose existing components and installed primitives. Add a new component or UI package only when the user explicitly requests it or when a concrete requirement cannot be met with the existing ones. Limit the exception to that requirement and use WITS Tools design tokens.
 
+### Text-entry focus
+
+**Hard constraint.** Focus on an input that accepts typed text or a textarea must never add or recolor a border, outline, ring, or underline on the field or its wrapper. Use the shared focus fill, foreground, and caret from [app.css](src/styles/app.css). Use system highlight colors in forced-colors mode. Keep default field borders and validation borders independent of focus. Buttons, toggles, slider thumbs, and select triggers keep their keyboard focus outlines.
+
 ### Sliders
 
 Use the shared Reka UI slider for bounded numeric settings and pair its track with an editable value. Put the visible label and number field on the same line above the track. Name both controls for assistive technology and announce units with the slider value. Group sliders in a dedicated responsive grid row with at most two sliders side by side. Wrap to one per row when space is tight. A single slider can occupy the row on its own.
@@ -93,7 +97,7 @@ When the numeric entry permits values above the slider range, keep the exact val
 
 API Tester and Crawler share the card styles in [tool-cards.css](src/styles/tool-cards.css). Outer cards use a borderless 12 px radius, a surface blended from 86% editor and 14% toolbar colors, and theme-aware shadows. Use 16 px outer padding below 34 rem of tool width and 24 px at wider sizes, with 8 px between child cards.
 
-Child cards use an inset surface and a 16 px radius. Place the title and short description beside the existing controls and stack them above the controls below 34 rem. Text, URL, numeric, and password fields, textareas, and select triggers have a 24 px radius. Single-line fields are at least 44 px tall with 16 px horizontal padding. Use the existing accent focus ring and error indicator. Checkboxes, radio buttons, and sliders keep their control shapes.
+Child cards use an inset surface and a 16 px radius. Place the title and short description beside the existing controls and stack them above the controls below 34 rem. Text, URL, numeric, and password fields, textareas, and select triggers have a 24 px radius. Single-line fields are at least 44 px tall with 16 px horizontal padding. Apply the shared text-entry focus treatment to typed fields, the accent focus outline to select triggers, and the error indicator to invalid fields. Checkboxes, radio buttons, and sliders keep their control shapes.
 
 Fine-pointer hover fades in an outer card's raised shadow over 180 ms. Clicking any child or control activates its outer card and pulses the full stationary rim for 1.4 seconds. The active card stays selected for the effect until another card is activated, the user presses outside, or the view changes. Reduced motion uses static hover elevation. Forced colors suppress the decorative rim.
 

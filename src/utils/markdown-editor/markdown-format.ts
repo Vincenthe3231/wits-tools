@@ -1,13 +1,13 @@
 /** Configures the Visual Markdown schema and checks whether files can be edited safely. */
-import { Editor, type JSONContent } from "@tiptap/core";
+import { Editor, type JSONContent, type NodeViewRenderer } from "@tiptap/core";
 import TaskItem from "@tiptap/extension-task-item";
 import TaskList from "@tiptap/extension-task-list";
 import { Markdown } from "@tiptap/markdown";
-import StarterKit from "@tiptap/starter-kit";
 import { Marked } from "marked";
 
 import { VisualImage } from "./visual-image";
 import { HeadingSections } from "./heading-sections";
+import { CodeContinuation, starterKitWithCodeBlocks } from "../editor/code-block-extension";
 
 const lexer = new Marked({ gfm: true });
 
@@ -18,68 +18,85 @@ const sourceOnly = new Map([
 ]);
 
 // Give empty blocks explicit Markdown so inserting one is safe before the user types.
-const VisualStarterKit = StarterKit.extend({
-  addExtensions() {
-    return (this.parent?.() ?? []).map((extension) => {
-      if (extension.name === "paragraph") {
-        return extension.extend({
-          // The default paragraph parser unwraps lone images for block image schemas.
-          parseMarkdown(token, helpers) {
-            const tokens = token.tokens ?? [];
-            if (tokens.length === 1 && tokens[0].type === "image") {
-              return helpers.createNode("paragraph", undefined, helpers.parseInline(tokens));
-            }
-            return this.parent?.(token, helpers) ?? null;
-          },
-          renderMarkdown(node, helpers, context) {
-            // An empty paragraph moved to the start of the document needs an explicit marker.
-            return !node.content?.length && context.parentType === "doc"
-              ? "&nbsp;"
-              : (this.parent?.(node, helpers, context) ?? "");
-          },
-        });
-      }
-      if (extension.name === "heading") {
-        return extension.extend({
-          renderMarkdown(node, helpers, context) {
-            return node.content?.length
-              ? (this.parent?.(node, helpers, context) ?? "")
-              : "#".repeat(Number(node.attrs?.level ?? 1));
-          },
-        });
-      }
-      if (extension.name === "horizontalRule") {
-        return extension.extend({
-          // An edited document may begin with a divider. Use a marker that cannot open YAML.
-          renderMarkdown: () => "***",
-        });
-      }
-      if (extension.name === "blockquote") {
-        return extension.extend({
-          renderMarkdown(node, helpers, context) {
-            const empty =
-              node.content?.length === 1 &&
-              !node.content[0].content?.length &&
-              node.content[0].type === "paragraph";
-            return empty ? "> &nbsp;" : (this.parent?.(node, helpers, context) ?? "");
-          },
-        });
-      }
-      if (extension.name === "listItem") {
-        return extension.extend({
-          renderMarkdown(node, helpers, context) {
-            const output = this.parent?.(node, helpers, context) ?? "";
-            if (node.content?.length !== 1 || node.content[0].content?.length) {
-              return output;
-            }
-            return context.parentType === "orderedList" ? output + "&nbsp;" : output + " ";
-          },
-        });
-      }
-      return extension;
-    });
-  },
-});
+function visualStarterKit(codeBlockView?: NodeViewRenderer, isReadOnly?: () => boolean) {
+  return starterKitWithCodeBlocks(codeBlockView, isReadOnly).extend({
+    addExtensions() {
+      return (this.parent?.() ?? []).map((extension) => {
+        if (extension.name === "paragraph") {
+          return extension.extend({
+            // The default paragraph parser unwraps lone images for block image schemas.
+            parseMarkdown(token, helpers) {
+              const tokens = token.tokens ?? [];
+              if (tokens.length === 1 && tokens[0].type === "image") {
+                return helpers.createNode("paragraph", undefined, helpers.parseInline(tokens));
+              }
+              return this.parent?.(token, helpers) ?? null;
+            },
+            renderMarkdown(node, helpers, context) {
+              // An empty paragraph moved to the start of the document needs an explicit marker.
+              return !node.content?.length && context.parentType === "doc"
+                ? "&nbsp;"
+                : (this.parent?.(node, helpers, context) ?? "");
+            },
+          });
+        }
+        if (extension.name === "heading") {
+          return extension.extend({
+            renderMarkdown(node, helpers, context) {
+              return node.content?.length
+                ? (this.parent?.(node, helpers, context) ?? "")
+                : "#".repeat(Number(node.attrs?.level ?? 1));
+            },
+          });
+        }
+        if (extension.name === "code") {
+          // Markdown allows inline code inside emphasis, strong text, and links.
+          return extension.extend({ excludes: "" });
+        }
+        if (extension.name === "horizontalRule") {
+          return extension.extend({
+            // An edited document may begin with a divider. Use a marker that cannot open YAML.
+            renderMarkdown: () => "***",
+          });
+        }
+        if (extension.name === "blockquote") {
+          return extension.extend({
+            renderMarkdown(node, helpers, context) {
+              const empty =
+                node.content?.length === 1 &&
+                !node.content[0].content?.length &&
+                node.content[0].type === "paragraph";
+              return empty ? "> &nbsp;" : (this.parent?.(node, helpers, context) ?? "");
+            },
+          });
+        }
+        if (extension.name === "listItem") {
+          return extension.extend({
+            renderMarkdown(node, helpers, context) {
+              const output = this.parent?.(node, helpers, context) ?? "";
+              if (node.content?.length !== 1 || node.content[0].content?.length) {
+                return output;
+              }
+              return context.parentType === "orderedList" ? output + "&nbsp;" : output + " ";
+            },
+          });
+        }
+        return extension;
+      });
+    },
+  });
+}
+
+// An unused continuation is a blank editing line, so omit it from the saved Markdown.
+export function serializeVisualMarkdown(editor: Editor) {
+  const doc = editor.state.doc;
+  const content: JSONContent = doc.toJSON();
+  if (doc.childCount > 1 && doc.lastChild?.type.name === "paragraph" && !doc.lastChild.childCount &&
+      doc.child(doc.childCount - 2).type.name === "codeBlock") {
+    content.content?.pop();
+  }
+  return editor.markdown?.serialize(content);
+}
 
 // The task tokenizer requires whitespace after an otherwise empty checkbox marker.
 const VisualTaskItem = TaskItem.extend({
@@ -90,9 +107,9 @@ const VisualTaskItem = TaskItem.extend({
 });
 
 // Share the same extensions for editing, compatibility checks, and round trips.
-export function markdownExtensions() {
+export function markdownExtensions(codeBlockView?: NodeViewRenderer, isReadOnly?: () => boolean) {
   return [
-    VisualStarterKit.configure({
+    visualStarterKit(codeBlockView, isReadOnly).configure({
       strike: false,
       underline: false,
       trailingNode: false,
@@ -104,6 +121,7 @@ export function markdownExtensions() {
     VisualImage,
     Markdown,
     HeadingSections,
+    CodeContinuation,
   ];
 }
 

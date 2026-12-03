@@ -57,6 +57,24 @@ export async function printVisualDocument(editor: HTMLElement, name: string) {
     figure.append(copy);
     previews[index].replaceWith(figure);
   });
+
+  // Print the code and optional caption even when the editor's code panel is collapsed.
+  body.querySelectorAll<HTMLElement>(".markdown-code-block").forEach((block) => {
+    const caption = block.querySelector<HTMLInputElement>(".code-block-name")?.value.trim();
+    const code = document.createElement("pre");
+    code.textContent = block.querySelector("pre")?.textContent ?? "";
+    const section = document.createElement("section");
+    section.className = block.className;
+    section.classList.remove("markdown-code-block");
+    section.style.cssText = block.style.cssText;
+    if (caption) {
+      const label = document.createElement("p");
+      label.textContent = caption;
+      section.append(label);
+    }
+    section.append(code);
+    block.replaceWith(section);
+  });
   body.querySelectorAll(".editor-heading-toggle, .ProseMirror-gapcursor, .ProseMirror-trailingBreak").forEach((element) => element.remove());
   body.removeAttribute("contenteditable");
 

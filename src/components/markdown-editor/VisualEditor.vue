@@ -1,11 +1,12 @@
 <!-- Hosts Tiptap, Visual editing controls, and transient editor interactions. -->
 <script setup lang="ts">
 import { nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
-import { Editor, EditorContent } from "@tiptap/vue-3";
+import { Editor, EditorContent, VueNodeViewRenderer } from "@tiptap/vue-3";
 
 import {
   checkedVisualContent,
   markdownExtensions,
+  serializeVisualMarkdown,
   type VisualIssue,
 } from "../../utils/markdown-editor/markdown-format";
 import { useAnimatedCaret } from "../../composables/markdown-editor/use-animated-caret";
@@ -15,6 +16,7 @@ import type { BlockAction } from "../../utils/markdown-editor/visual-blocks";
 import VisualBlockControls from "./VisualBlockControls.vue";
 import NavigationTransition from "../NavigationTransition.vue";
 import EditorCaret from "./EditorCaret.vue";
+import CodeBlockView from "../editor/CodeBlockView.vue";
 
 const props = defineProps<{ locked: boolean }>();
 const emit = defineEmits<{ edited: [] }>();
@@ -121,7 +123,7 @@ function slashKey(event: KeyboardEvent) {
 
 function prepare(markdown: string): VisualIssue | undefined {
   const next = new Editor({
-    extensions: markdownExtensions(),
+    extensions: markdownExtensions(VueNodeViewRenderer(CodeBlockView), () => props.locked),
     editable: !props.locked,
     editorProps: {
       attributes: {
@@ -256,14 +258,14 @@ function dismissInteractions() {
 defineExpose({
   dismissInteractions,
   prepare,
-  serialize: () => editor.value?.getMarkdown(),
+  serialize: () => editor.value && serializeVisualMarkdown(editor.value),
   focus: () => editor.value?.commands.focus(),
 });
 </script>
 
 <template>
   <div class="visual-editor">
-    <div v-if="editor" class="format-bar" aria-label="Formatting and block actions" role="group">
+    <div v-if="editor" class="markdown-format-bar" aria-label="Formatting and block actions" role="group">
       <button
         type="button"
         :disabled="locked"
@@ -286,7 +288,7 @@ defineExpose({
         :aria-pressed="editor.isActive('code')"
         @click="editor.chain().focus().toggleCode().run()"
       >
-        Code
+        Inline code
       </button>
       <button ref="linkButton" type="button" :disabled="locked" @click="openLink">Link</button>
       <!-- Keep the native file picker keyboard-accessible through the toolbar. -->
@@ -381,16 +383,6 @@ defineExpose({
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
   min-height: 0;
-}
-
-.format-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  padding: 0.4rem 0.75rem;
-  border-bottom: 1px solid var(--surface-selected);
 }
 
 .block-menu {
@@ -490,15 +482,20 @@ defineExpose({
   border-inline-start: 3px solid var(--accent-strong);
 }
 
-.visual-content :deep(pre) {
-  overflow: auto;
-  padding: 0.75rem;
-  border-radius: 0.35rem;
-  background: var(--surface-toolbar);
-}
-
 .visual-content :deep(code) {
   font-family: var(--font-code);
+}
+
+/* Inline code has its own surface without changing the surrounding text's emphasis. */
+.visual-content :deep(:not(pre) > code) {
+  padding-inline: 0.25em;
+  border: 1px solid var(--workspace-edge, var(--surface-selected));
+  border-radius: 0.25em;
+  background: var(--surface-toolbar);
+  font-size: 0.9em;
+  font-weight: 400;
+  font-style: normal;
+  box-decoration-break: clone;
 }
 .visual-content :deep(a) {
   color: var(--accent-strong);

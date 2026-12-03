@@ -8,6 +8,7 @@ import { addColumnAfter, addRowAfter, deleteColumn, deleteRow, isInTable } from 
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from "reka-ui";
 
 import { visualEditor } from "../../api/visual-editor";
+import CodeBlockView from "../../components/editor/CodeBlockView.vue";
 import { clipboardImages } from "../../utils/markdown-editor/image-attachments";
 import {
   copyVisualBlock, embeddedImage, emptyVisualContent, starterTable, validateVisualBlocks, visualExtensions,
@@ -144,7 +145,12 @@ async function closeBoard() {
 function replaceContent(content: JSONContent) {
   const next = new Editor({
     content,
-    extensions: visualExtensions(openBoard, VueNodeViewRenderer(BoardPreview)),
+    extensions: visualExtensions(
+      openBoard,
+      VueNodeViewRenderer(BoardPreview),
+      VueNodeViewRenderer(CodeBlockView),
+      () => locked.value,
+    ),
     editable: !locked.value,
     enableContentCheck: true,
     editorProps: {
