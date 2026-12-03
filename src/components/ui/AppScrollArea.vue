@@ -32,13 +32,12 @@ withDefaults(defineProps<{ orientation?: "vertical" | "horizontal"; maxHeight?: 
 
 .app-scrollbar {
   display: flex;
-  border-radius: 999px;
-  background: var(--surface-selected);
   touch-action: none;
   user-select: none;
 }
 
 .app-scrollbar[data-orientation="vertical"] {
+  flex-direction: column;
   width: 0.5rem;
 }
 
@@ -50,7 +49,7 @@ withDefaults(defineProps<{ orientation?: "vertical" | "horizontal"; maxHeight?: 
   /* Keep the proportional width or height calculated by Reka. */
   flex: none;
   border-radius: 999px;
-  background: var(--accent-strong);
+  background: light-dark(var(--surface-selected), var(--accent-strong));
   cursor: grab;
 }
 
@@ -63,10 +62,6 @@ withDefaults(defineProps<{ orientation?: "vertical" | "horizontal"; maxHeight?: 
 }
 
 @media (forced-colors: active) {
-  .app-scrollbar {
-    border: 1px solid CanvasText;
-  }
-
   .app-scroll-thumb {
     background: CanvasText;
   }

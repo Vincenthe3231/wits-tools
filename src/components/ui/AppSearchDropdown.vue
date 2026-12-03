@@ -96,7 +96,6 @@ function choose(value: unknown) {
 
 .search-dropdown-trigger {
   max-width: 9rem;
-  background: var(--surface-selected);
 }
 
 .search-dropdown-trigger span {

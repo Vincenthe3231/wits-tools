@@ -119,6 +119,8 @@ async function copyCode() {
 }
 
 .code-block-name {
+  --field-focus-fill-override: transparent;
+  --field-focus-text-override: var(--text-primary);
   flex: 1 1 10rem;
   min-width: 6rem;
   padding: 0.25rem 0.35rem;
@@ -163,6 +165,10 @@ async function copyCode() {
 .code-body-scroll {
   flex: 1;
   min-width: 0;
+}
+
+.code-body-scroll :deep(.app-scroll-viewport:focus) {
+  outline: none;
 }
 
 .code-block-body pre {
