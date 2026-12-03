@@ -1,0 +1,799 @@
+<!doctype html>
+<!-- Standalone planning mockup for project grouping. All window and taskbar activity is simulated in this file. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Project groups | WITS Tools preview</title>
+  <style>
+    /* WITS surface and focus colors anchor the controls. The desktop is a separate simulated surface. */
+    :root {
+      font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      color: #24312b;
+      background: #f3f2e9;
+      --paper: #fefaf3;
+      --ink: #24312b;
+      --muted: #51645b;
+      --accent: #24483d;
+      --line: #dbe1d5;
+      --soft: #e6f2dd;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; }
+    button:focus-visible, input[type="checkbox"]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    [hidden] { display: none !important; }
+    .wrap { width: min(1280px, 100% - 64px); margin-inline: auto; }
+
+    /* The heading and count describe the space-saving goal at a glance. */
+    .masthead {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-block: 20px;
+      border-bottom: 1px solid var(--line);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 650; }
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      color: white;
+      background: var(--accent);
+      border-radius: 8px;
+      font-size: 15px;
+    }
+    .preview-label { font-size: 13px; color: var(--muted); text-align: right; }
+    .intro {
+      display: flex;
+      justify-content: space-between;
+      align-items: end;
+      gap: 24px;
+      padding-block: 30px 25px;
+    }
+    h1 { margin: 0; font-size: clamp(2.15rem, 4.9vw, 4rem); font-weight: 650; letter-spacing: -.057em; line-height: 1.02; }
+    .intro p { margin: 9px 0 0; color: var(--muted); font-size: 15px; }
+    .measure { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; padding-bottom: 2px; }
+    .measure output { font-size: 2rem; font-weight: 680; font-variant-numeric: tabular-nums; line-height: 1; }
+    .measure span { font-size: 13px; color: var(--muted); }
+    .measure .saved { font-weight: 650; color: var(--accent); border-left: 1px solid var(--line); padding-left: 10px; margin-left: 3px; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(285px, 346px); gap: 16px; padding-bottom: 24px; }
+    .simulation { min-width: 0; }
+    .preview-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 9px;
+    }
+    .preview-tools span { margin-right: 3px; color: var(--muted); font-size: 13px; }
+    .preview-tools button {
+      min-height: 44px;
+      padding: 5px 12px;
+      border: 1px solid #87988b;
+      border-radius: 8px;
+      color: var(--accent);
+      background: var(--paper);
+      font-size: 13px;
+      font-weight: 650;
+    }
+    .preview-tools button:hover { background: var(--soft); }
+    .preview-tools button:disabled { color: var(--muted); opacity: .67; cursor: default; }
+
+    /* The desktop shows which sample window is focused and which buttons occupy the taskbar. */
+    .desktop {
+      position: relative;
+      isolation: isolate;
+      min-height: 538px;
+      overflow: hidden;
+      color: #eef6ed;
+      border-radius: 19px;
+      background:
+        radial-gradient(ellipse at 12% 89%, #354c42 0, transparent 50%),
+        radial-gradient(ellipse at 95% 10%, #45624d 0, transparent 47%),
+        linear-gradient(140deg, #182c26 15%, #254238 57%, #132821);
+    }
+    .desktop::before, .desktop::after {
+      content: "";
+      pointer-events: none;
+      position: absolute;
+      z-index: -1;
+      width: 125%;
+      height: 69%;
+      left: 3%;
+      top: 36%;
+      transform: rotate(-27deg);
+      border: 1px solid #9fb89d4a;
+      border-radius: 50%;
+      box-shadow: 0 0 0 22px #9fb89d17, 0 0 0 44px #9fb89d11, 0 0 0 66px #9fb89d0a;
+    }
+    .desktop::after { left: 25%; top: 26%; transform: rotate(-34deg); }
+    .desktop-label { position: absolute; top: 19px; left: 23px; color: #e1eee3; font-size: 13px; font-weight: 600; }
+    .sample-window {
+      position: absolute;
+      top: 75px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(75%, 490px);
+      min-height: 231px;
+      border: 1px solid #567265;
+      border-radius: 12px;
+      background: #182820;
+      box-shadow: 0 24px 62px #08181069;
+      overflow: hidden;
+    }
+    .sample-titlebar { display: flex; align-items: center; gap: 9px; padding: 10px 13px; background: #273a31; }
+    .sample-app { font-size: 12px; color: #c0d5c7; }
+    .close-sample {
+      min-height: 44px;
+      margin-left: auto;
+      padding-inline: 9px;
+      border: 1px solid #648371;
+      border-radius: 7px;
+      background: transparent;
+      color: #eef6ed;
+      font-size: 12px;
+    }
+    .close-sample:hover { background: #345444; }
+    .sample-content { padding: 22px; }
+    .sample-content h2 { margin: 0 0 16px; font-size: clamp(1.1rem, 2vw, 1.5rem); font-weight: 600; }
+    .sample-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+    .sample-lines li {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      padding: 6px 9px;
+      border-left: 2px solid #7fa38b;
+      border-radius: 0 4px 4px 0;
+      background: #21352a;
+      color: #d7e6dc;
+      font: 13px/1.35 "Cascadia Mono", Consolas, monospace;
+    }
+
+    /* A distinct WITS tray stands in for the taskbar without reproducing the Windows shell. */
+    .taskbar-wrap {
+      position: absolute;
+      inset: auto 0 13px;
+      display: flex;
+      justify-content: center;
+      padding-inline: 12px;
+    }
+    .taskbar {
+      display: flex;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px;
+      border: 1px solid #567265;
+      border-radius: 14px;
+      background: #182820;
+      box-shadow: 0 8px 22px #10201966;
+    }
+    .task-button {
+      position: relative;
+      display: grid;
+      place-items: center;
+      min-width: 44px;
+      height: 44px;
+      border: 1px solid transparent;
+      padding: 5px;
+      border-radius: 8px;
+      background: transparent;
+      color: #eef6ed;
+    }
+    .task-button:hover, .task-button[aria-expanded="true"] { background: #314a3c; }
+    .task-button.is-active { border-color: #648371; background: #2b4236; }
+    .task-button.is-active::after {
+      content: "";
+      position: absolute;
+      bottom: 2px;
+      width: 15px;
+      height: 2px;
+      border-radius: 2px;
+      background: #d0eca9;
+    }
+    .desktop button:focus-visible { outline-color: #d0eca9; outline-offset: 1px; }
+    .group-button { display: flex; justify-content: start; gap: 8px; padding-inline: 7px 9px; }
+    .group-name { max-width: 100px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 650; }
+    .group-count { border-radius: 5px; padding: 1px 5px; font-size: 12px; font-weight: 700; background: #3c5947; color: #f0f7ee; }
+    .app-mark {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 25px;
+      height: 25px;
+      padding-bottom: 1px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: -.035em;
+      color: var(--tile-ink, #293f36);
+      background: var(--tile-fill, #d8ebbf);
+    }
+    .app-mark[data-app="code"] { --tile-ink: #164d73; --tile-fill: #cee8ff; }
+    .app-mark[data-app="firefox"] { --tile-ink: #783b20; --tile-fill: #ffdfc3; }
+    .app-mark[data-app="files"] { --tile-ink: #674c15; --tile-fill: #f8e7b7; }
+    .app-mark[data-app="terminal"] { --tile-ink: #2f4b3d; --tile-fill: #cce3d4; }
+    .app-mark[data-app="calendar"] { --tile-ink: #50406f; --tile-fill: #e3d8fa; }
+    .stack-mark::before {
+      content: "";
+      width: 10px;
+      height: 8px;
+      margin-top: 3px;
+      margin-left: 3px;
+      border: 1.5px solid currentColor;
+      border-radius: 2px;
+      box-shadow: -3px -3px 0 -1px #d8ebbf, -3px -3px 0 0 currentColor;
+    }
+
+    /* The switcher is anchored above the group and has a clear keyboard path back. */
+    .switcher {
+      position: absolute;
+      z-index: 2;
+      left: 50%;
+      bottom: 78px;
+      width: min(340px, 100% - 24px);
+      padding: 9px;
+      border: 1px solid #648371;
+      border-radius: 12px;
+      background: #20362a;
+      box-shadow: 0 16px 34px #081a118c;
+      animation: reveal 120ms ease-out;
+    }
+    @keyframes reveal { from { opacity: 0; translate: 0 4px; } to { opacity: 1; translate: 0 0; } }
+    .switcher-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 3px 6px 7px; }
+    .switcher-title h2 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+    .switcher-title span { flex: none; color: #c0d5c7; font-size: 12px; }
+    .switcher-list { display: grid; gap: 2px; max-height: 248px; overflow: auto; padding: 3px; }
+    .switch-window {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: 100%;
+      min-height: 48px;
+      padding: 6px 7px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #eef6ed;
+      text-align: left;
+    }
+    .switch-window:hover, .switch-window:focus-visible { background: #345444; }
+    .switch-caption { min-width: 0; }
+    .switch-caption strong, .switch-caption small { display: block; overflow-wrap: anywhere; }
+    .switch-caption strong { font-size: 13px; font-weight: 620; }
+    .switch-caption small { color: #c0d5c7; font-size: 12px; margin-top: 2px; }
+    .active-label { margin-left: auto; font-size: 11px; color: #d0eca9; }
+
+    /* This preview shows Windows switching independently from the grouped taskbar. */
+    .shortcut-dialog {
+      width: min(550px, 100% - 32px);
+      padding: 16px;
+      border: 1px solid #648371;
+      border-radius: 15px;
+      background: #20362a;
+      color: #eef6ed;
+      box-shadow: 0 16px 45px #08181069;
+    }
+    .shortcut-dialog::backdrop { background: #14261f9c; }
+    .shortcut-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+    .shortcut-heading h2 { margin: 0; font-size: 1.25rem; }
+    .shortcut-heading button {
+      min-height: 44px;
+      padding: 6px 9px;
+      border: 1px solid #648371;
+      border-radius: 8px;
+      color: #eef6ed;
+      background: transparent;
+      font-size: 13px;
+    }
+    .shortcut-heading button:hover { background: #345444; }
+    .shortcut-dialog button:focus-visible { outline-color: #d0eca9; }
+    .shortcut-dialog p { margin: 3px 0 10px; color: #c0d5c7; font-size: 13px; }
+    .shortcut-windows { display: grid; gap: 3px; padding: 4px; }
+    .shortcut-windows.is-task-view { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .shortcut-windows .switch-window { background: #2b4236; }
+    .shortcut-windows .switch-window:hover { background: #345444; }
+
+    /* The form stages changes until Apply grouping is pressed. */
+    .controls {
+      display: flex;
+      flex-direction: column;
+      align-self: start;
+      gap: 13px;
+      min-width: 0;
+      padding: 19px 19px 15px;
+      border: 1px solid var(--line);
+      border-radius: 19px;
+      background: var(--paper);
+    }
+    .controls h2 { margin: 0; font-size: 1.25rem; letter-spacing: -.025em; }
+    .field { display: grid; gap: 5px; font-size: 13px; font-weight: 650; }
+    .name-input {
+      width: 100%;
+      min-height: 44px;
+      padding: 8px 11px;
+      border: 1px solid #87988b;
+      border-radius: 8px;
+      background: #fffdf8;
+      color: var(--ink);
+      font-size: 14px;
+    }
+    .name-input:focus { outline: none; background: #e6f2dd; color: #24312b; caret-color: #24483d; }
+    fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+    legend { padding: 0; margin-bottom: 5px; font-size: 13px; font-weight: 650; }
+    .members { display: grid; gap: 2px; }
+    .member {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 5px 6px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .member:hover { background: #f0f3e9; }
+    .member:has(input:checked) { background: #eef5e8; border-color: #dbe8d9; }
+    .member input { flex: none; width: 16px; height: 16px; margin: 0 2px 0 0; accent-color: var(--accent); }
+    .member-text { display: grid; min-width: 0; }
+    .member-text strong { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+    .member-text small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .draft-info { min-height: 17px; margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+    .group-status { margin: 0; padding: 7px 9px; border-radius: 7px; background: var(--soft); font-size: 13px; overflow-wrap: anywhere; }
+    .control-actions { display: grid; gap: 3px; margin-top: auto; }
+    .action {
+      min-height: 44px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 14px;
+      font-weight: 650;
+    }
+    .action-primary { background: var(--accent); color: #fff; }
+    .action-primary:hover { background: #335a4c; }
+    .action-primary:disabled { background: #e3eadf; color: #52655a; }
+    .action-secondary { background: transparent; color: var(--accent); }
+    .action-secondary:hover { background: var(--soft); }
+    .action-secondary:disabled { color: #617168; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+    /* Narrow viewers retain a usable taskbar. System accessibility settings remain effective. */
+    @media (max-width: 850px) {
+      .wrap { width: calc(100% - 32px); }
+      .workspace { grid-template-columns: minmax(0, 1fr) minmax(245px, 290px); }
+      .controls { padding-inline: 13px; }
+      .sample-window { width: min(86%, 490px); }
+    }
+    @media (max-width: 650px) {
+      .intro { flex-wrap: wrap; gap: 14px; padding-block: 21px 18px; }
+      .workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      .desktop { min-height: 417px; }
+      .sample-window { top: 52px; min-height: 190px; }
+      .sample-content { padding: 14px; }
+      .desktop-label { top: 13px; left: 16px; }
+      .group-name { max-width: 54px; }
+    }
+    @media (max-width: 345px) {
+      .wrap { width: calc(100% - 20px); }
+      .taskbar { gap: 2px; }
+      .taskbar-wrap { padding-inline: 4px; }
+    }
+    @media (max-width: 450px) { .shortcut-windows.is-task-view { grid-template-columns: 1fr; } }
+    @media (prefers-reduced-motion: reduce) { .switcher { animation: none; } }
+    @media (forced-colors: active) {
+      .name-input:focus { background: Highlight; color: HighlightText; caret-color: HighlightText; }
+      .task-button.is-active, .member:has(input:checked) { border-color: Highlight; }
+    }
+  </style>
+</head>
+<body>
+  <!-- The count measures buttons in the simulated taskbar. -->
+  <header class="masthead wrap">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">W</span> WITS Tools</div>
+    <span class="preview-label">Interactive preview · Windows is unaffected</span>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <div>
+        <h1>Project groups</h1>
+        <p>Give open windows from the same project one taskbar button.</p>
+      </div>
+      <div class="measure">
+        <output id="slot-count" aria-label="Simulated taskbar buttons" aria-live="off">5</output>
+        <span>taskbar buttons</span>
+        <span class="saved" id="slots-saved" hidden></span>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <!-- Choosing a taskbar item updates the sample window and its active indicator. -->
+      <div class="simulation">
+        <section class="desktop" id="desktop" aria-label="Simulated desktop">
+          <span class="desktop-label">Taskbar simulation</span>
+          <article class="sample-window" aria-label="Active window preview">
+            <div class="sample-titlebar">
+              <span class="app-mark" id="sample-icon" aria-hidden="true"></span>
+              <span class="sample-app" id="sample-app"></span>
+              <button class="close-sample" id="close-sample" type="button" aria-label="Close active sample window">Close sample</button>
+            </div>
+            <div class="sample-content">
+              <h2 id="sample-title"></h2>
+              <ul class="sample-lines" id="sample-lines"></ul>
+            </div>
+          </article>
+          <section class="switcher" id="switcher" aria-labelledby="switcher-title" hidden>
+            <div class="switcher-title">
+              <h2 id="switcher-title"></h2>
+              <span id="switcher-count"></span>
+            </div>
+            <div class="switcher-list" id="switcher-list"></div>
+          </section>
+          <div class="taskbar-wrap">
+            <div class="taskbar" id="taskbar" role="group" aria-label="Simulated taskbar"></div>
+          </div>
+        </section>
+        <div class="preview-tools" role="group" aria-label="Simulation controls">
+          <span>Simulation controls</span>
+          <button type="button" id="preview-alt-tab" aria-haspopup="dialog">Alt + Tab</button>
+          <button type="button" id="preview-win-tab" aria-haspopup="dialog">Win + Tab</button>
+          <button type="button" id="reopen-samples" disabled>Reopen samples</button>
+        </div>
+      </div>
+
+      <form class="controls" id="group-form" aria-labelledby="form-title">
+        <h2 id="form-title">Edit project group</h2>
+        <p id="group-status" class="group-status" hidden></p>
+        <label class="field">
+          Group name
+          <input class="name-input" id="group-name" required maxlength="28" value="Work">
+        </label>
+        <fieldset>
+          <legend>Open windows</legend>
+          <div class="members" id="members"></div>
+          <p class="draft-info" id="draft-info">Choose at least two windows.</p>
+        </fieldset>
+        <div class="control-actions">
+          <button class="action action-primary" id="apply" type="submit">Apply grouping</button>
+          <button class="action action-secondary" id="restore" type="button" disabled>Restore individual buttons</button>
+        </div>
+      </form>
+    </div>
+    <div class="sr-only" id="announcement" role="status"></div>
+  </main>
+  <dialog class="shortcut-dialog" id="shortcut-dialog" aria-labelledby="shortcut-title" aria-describedby="shortcut-summary">
+    <div class="shortcut-heading">
+      <h2 id="shortcut-title"></h2>
+      <form method="dialog"><button type="submit">Close preview</button></form>
+    </div>
+    <p id="shortcut-summary"></p>
+    <div class="shortcut-windows" id="shortcut-windows"></div>
+  </dialog>
+  <script>
+    // Sample windows describe one work session. The draft and the applied taskbar group have separate state.
+    const sampleWindows = [
+      { id: "code", mark: "VS", app: "VS Code", title: "WITS Tools", lines: ["src/", "DESIGN.md", "README.md"] },
+      { id: "firefox", mark: "Fx", app: "Firefox", title: "Windows taskbar research", lines: ["Taskbar settings", "Application identities", "Window switching"] },
+      { id: "files", mark: "FE", app: "File Explorer", title: "Project files", lines: ["docs", "src", "src-tauri"] },
+      { id: "terminal", mark: ">_", app: "Terminal", title: "PowerShell", lines: ["PS > git status --short", "PS > bun run dev"] },
+      { id: "calendar", mark: "31", app: "Calendar", title: "Today", lines: ["09:30  Project check-in", "14:00  Design review"] },
+    ];
+    const initialMembers = new Set(["code", "firefox", "files"]);
+    const openWindowIds = new Set(sampleWindows.map((windowInfo) => windowInfo.id));
+    const get = (id) => document.getElementById(id);
+    const desktop = get("desktop");
+    const taskbar = get("taskbar");
+    const switcher = get("switcher");
+    const switcherList = get("switcher-list");
+    const shortcutDialog = get("shortcut-dialog");
+    const shortcutWindows = get("shortcut-windows");
+    const groupNameInput = get("group-name");
+    const applyButton = get("apply");
+    const restoreButton = get("restore");
+    const closeSample = get("close-sample");
+    const reopenSamples = get("reopen-samples");
+    let activeId = sampleWindows[0].id;
+    let recentWindowIds = sampleWindows.map((windowInfo) => windowInfo.id);
+    let group = null;
+    let groupButton = null;
+
+    // Create safe text-only labels for both sample and user-entered names.
+    function makeElement(tag, className, content) {
+      const element = document.createElement(tag);
+      element.className = className;
+      if (content !== undefined) element.textContent = content;
+      return element;
+    }
+
+    function appMark(windowInfo) {
+      const mark = makeElement("span", "app-mark", windowInfo.mark);
+      mark.dataset.app = windowInfo.id;
+      mark.setAttribute("aria-hidden", "true");
+      return mark;
+    }
+
+    function announce(message) {
+      get("announcement").textContent = message;
+    }
+
+    function availableMembers() {
+      return Array.from(get("members").querySelectorAll("input:checked"), (input) => input.value);
+    }
+
+    // Each checkbox represents a specific live window, even when apps share an executable in Windows.
+    function buildMemberPicker() {
+      for (const windowInfo of sampleWindows) {
+        const label = makeElement("label", "member");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.name = "member";
+        checkbox.value = windowInfo.id;
+        checkbox.checked = initialMembers.has(windowInfo.id);
+        const caption = makeElement("span", "member-text");
+        caption.append(makeElement("strong", "", windowInfo.title), makeElement("small", "", windowInfo.app));
+        label.append(checkbox, appMark(windowInfo), caption);
+        get("members").append(label);
+      }
+    }
+
+    function updateDraft() {
+      const selected = availableMembers().length;
+      const name = groupNameInput.value.trim();
+      groupNameInput.setCustomValidity(name ? "" : "Enter a group name.");
+      applyButton.disabled = !name || (!group && selected < 2);
+      applyButton.textContent = group ? "Update grouping" : "Apply grouping";
+      get("draft-info").textContent = !group && selected < 2
+        ? "Choose at least two windows."
+        : selected + (selected === 1 ? " window selected" : " windows selected");
+    }
+
+    // Update the faux desktop and current-window state without rebuilding keyboard focus.
+    function renderActiveWindow() {
+      const windowInfo = sampleWindows.find((item) => item.id === activeId);
+      get("sample-icon").hidden = !windowInfo;
+      get("sample-icon").textContent = windowInfo?.mark ?? "";
+      get("sample-icon").dataset.app = windowInfo?.id ?? "";
+      get("sample-app").textContent = windowInfo?.app ?? "Simulated desktop";
+      get("sample-title").textContent = windowInfo?.title ?? "No sample windows open";
+      get("sample-lines").replaceChildren(...(windowInfo?.lines ?? []).map((line) => makeElement("li", "", line)));
+      closeSample.hidden = !windowInfo;
+      const owner = groupButton && group.members.has(activeId)
+        ? groupButton
+        : taskbar.querySelector('[data-window="' + activeId + '"]');
+      for (const button of taskbar.querySelectorAll("button")) {
+        const isActive = button === owner;
+        button.classList.toggle("is-active", isActive);
+        if (isActive) button.setAttribute("aria-current", "true");
+        else button.removeAttribute("aria-current");
+      }
+    }
+
+    function chooseWindow(windowInfo) {
+      const openedFromGroup = !switcher.hidden;
+      activeId = windowInfo.id;
+      recentWindowIds = [activeId, ...recentWindowIds.filter((id) => id !== activeId)];
+      closeSwitcher(openedFromGroup);
+      renderActiveWindow();
+      announce("Active window: " + windowInfo.title + ", " + windowInfo.app + ".");
+    }
+
+    // Only a group with two or more open windows replaces individual taskbar buttons.
+    function renderTaskbar() {
+      closeSwitcher(false);
+      taskbar.replaceChildren();
+      groupButton = null;
+      for (const windowInfo of sampleWindows) {
+        if (!openWindowIds.has(windowInfo.id)) continue;
+        if (group?.members.size >= 2 && group.members.has(windowInfo.id)) {
+          if (!groupButton) {
+            groupButton = makeElement("button", "task-button group-button");
+            groupButton.type = "button";
+            groupButton.title = group.name;
+            groupButton.setAttribute("aria-label", group.name + " group, " + group.members.size + " windows");
+            groupButton.setAttribute("aria-controls", "switcher");
+            groupButton.setAttribute("aria-expanded", "false");
+            const mark = makeElement("span", "app-mark stack-mark");
+            mark.setAttribute("aria-hidden", "true");
+            groupButton.append(mark, makeElement("span", "group-name", group.name), makeElement("span", "group-count", group.members.size));
+            groupButton.addEventListener("click", () => {
+              if (switcher.hidden) openSwitcher();
+              else closeSwitcher(true);
+            });
+            taskbar.append(groupButton);
+          }
+          continue;
+        }
+        const button = makeElement("button", "task-button");
+        button.type = "button";
+        button.dataset.window = windowInfo.id;
+        button.title = windowInfo.app + " · " + windowInfo.title;
+        button.setAttribute("aria-label", button.title);
+        button.append(appMark(windowInfo));
+        button.addEventListener("click", () => chooseWindow(windowInfo));
+        taskbar.append(button);
+      }
+      const occupied = taskbar.childElementCount;
+      const saved = openWindowIds.size - occupied;
+      get("slot-count").value = occupied;
+      get("slots-saved").hidden = saved === 0;
+      get("slots-saved").textContent = saved + (saved === 1 ? " slot freed" : " slots freed");
+      restoreButton.disabled = !group?.members.size;
+      reopenSamples.disabled = openWindowIds.size === sampleWindows.length;
+      const status = get("group-status");
+      status.hidden = !group;
+      if (group) {
+        const count = group.members.size;
+        const description = count === 0 ? "Saved group, no open members"
+          : count === 1 ? "1 member, shown as its app button"
+          : count + " members, shown as one project button";
+        status.textContent = group.name + " · " + description;
+      }
+      renderActiveWindow();
+    }
+
+    // Keep the popover aligned with its trigger and inside the simulated desktop.
+    function positionSwitcher() {
+      if (switcher.hidden) return;
+      const surface = desktop.getBoundingClientRect();
+      const trigger = groupButton.getBoundingClientRect();
+      const width = switcher.offsetWidth;
+      const centered = trigger.left - surface.left + (trigger.width - width) / 2;
+      switcher.style.left = Math.max(12, Math.min(centered, surface.width - width - 12)) + "px";
+    }
+
+    function openSwitcher() {
+      get("switcher-title").textContent = group.name;
+      get("switcher-count").textContent = group.members.size + " windows";
+      switcherList.replaceChildren();
+      for (const windowInfo of sampleWindows.filter((item) => group.members.has(item.id))) {
+        switcherList.append(windowChoice(windowInfo));
+      }
+      switcher.hidden = false;
+      groupButton.setAttribute("aria-expanded", "true");
+      positionSwitcher();
+      (switcherList.querySelector('[aria-current="true"]') ?? switcherList.firstElementChild).focus();
+    }
+
+    function closeSwitcher(returnFocus) {
+      switcher.hidden = true;
+      groupButton?.setAttribute("aria-expanded", "false");
+      if (returnFocus) groupButton?.focus();
+    }
+
+    // Both previews activate sample windows. The project popover limits its list to members.
+    function windowChoice(windowInfo) {
+      const button = makeElement("button", "switch-window");
+      button.type = "button";
+      const caption = makeElement("span", "switch-caption");
+      caption.append(makeElement("strong", "", windowInfo.title), makeElement("small", "", windowInfo.app));
+      button.append(appMark(windowInfo), caption);
+      if (windowInfo.id === activeId) {
+        button.setAttribute("aria-current", "true");
+        button.append(makeElement("span", "active-label", "Active"));
+      }
+      button.addEventListener("click", () => {
+        if (shortcutDialog.open) shortcutDialog.close();
+        chooseWindow(windowInfo);
+      });
+      return button;
+    }
+
+    // The on-screen buttons demonstrate the proposed result without capturing system key combinations.
+    function showShortcutPreview(key) {
+      const taskView = key === "win";
+      const openWindows = sampleWindows.filter((windowInfo) => openWindowIds.has(windowInfo.id));
+      const windows = taskView
+        ? openWindows
+        : recentWindowIds.map((id) => openWindows.find((windowInfo) => windowInfo.id === id));
+      get("shortcut-title").textContent = taskView ? "Task View preview" : "Alt + Tab preview";
+      get("shortcut-summary").textContent = taskView
+        ? "Desktop 1 · " + windows.length + " open windows"
+        : windows.length + " open windows · most recently used first";
+      shortcutWindows.classList.toggle("is-task-view", taskView);
+      shortcutWindows.replaceChildren(...windows.map(windowChoice));
+      shortcutDialog.showModal();
+      const start = taskView ? shortcutWindows.querySelector('[aria-current="true"]')
+        : (shortcutWindows.children[1] ?? shortcutWindows.firstElementChild);
+      start?.focus();
+    }
+
+    get("preview-alt-tab").addEventListener("click", () => showShortcutPreview("alt"));
+    get("preview-win-tab").addEventListener("click", () => showShortcutPreview("win"));
+
+    // Arrow keys move within the switcher. Escape and focus leaving dismiss it.
+    switcher.addEventListener("keydown", (event) => {
+      const buttons = Array.from(switcherList.children);
+      const current = buttons.indexOf(document.activeElement);
+      let next;
+      switch (event.key) {
+        case "ArrowDown": next = (current + 1) % buttons.length; break;
+        case "ArrowUp": next = (current + buttons.length - 1) % buttons.length; break;
+        case "Home": next = 0; break;
+        case "End": next = buttons.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      buttons[next].focus();
+    });
+    desktop.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !switcher.hidden) {
+        event.preventDefault();
+        closeSwitcher(true);
+      }
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (!switcher.hidden && !switcher.contains(event.target) && !groupButton.contains(event.target)) closeSwitcher(false);
+    });
+    document.addEventListener("focusin", (event) => {
+      if (!switcher.hidden && !switcher.contains(event.target) && event.target !== groupButton) closeSwitcher(false);
+    });
+    window.addEventListener("resize", positionSwitcher);
+
+    // Closing a simulated window removes its live membership while retaining the project. Reopened samples wait for manual selection.
+    closeSample.addEventListener("click", () => {
+      const closedId = activeId;
+      if (!closedId) return;
+      openWindowIds.delete(closedId);
+      recentWindowIds = recentWindowIds.filter((id) => id !== closedId);
+      activeId = recentWindowIds[0] ?? null;
+      group?.members.delete(closedId);
+      const checkbox = get("members").querySelector('[value="' + closedId + '"]');
+      checkbox.checked = false;
+      checkbox.disabled = true;
+      checkbox.closest(".member").hidden = true;
+      updateDraft();
+      renderTaskbar();
+      if (!activeId) reopenSamples.focus();
+      const status = get("group-status").textContent;
+      announce("Sample window closed. " + (group ? status + "." : ""));
+    });
+    reopenSamples.addEventListener("click", () => {
+      for (const windowInfo of sampleWindows) {
+        if (openWindowIds.has(windowInfo.id)) continue;
+        openWindowIds.add(windowInfo.id);
+        recentWindowIds.push(windowInfo.id);
+        const checkbox = get("members").querySelector('[value="' + windowInfo.id + '"]');
+        checkbox.disabled = false;
+        checkbox.closest(".member").hidden = false;
+      }
+      activeId ??= recentWindowIds[0];
+      updateDraft();
+      renderTaskbar();
+      groupNameInput.focus();
+      announce("Sample windows reopened. Select a window to add it to a project.");
+    });
+
+    // Commit or restore only when the user activates a form action.
+    const form = get("group-form");
+    form.addEventListener("input", updateDraft);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const selected = availableMembers();
+      const name = groupNameInput.value.trim();
+      if (!name || (!group && selected.length < 2)) return;
+      group = { name, members: new Set(selected) };
+      updateDraft();
+      renderTaskbar();
+      announce(name + " grouped " + selected.length + " windows. Taskbar has " + taskbar.childElementCount + " buttons.");
+    });
+    restoreButton.addEventListener("click", () => {
+      group.members.clear();
+      updateDraft();
+      renderTaskbar();
+      applyButton.focus();
+      announce("Individual buttons restored. Taskbar has " + taskbar.childElementCount + " buttons.");
+    });
+
+    buildMemberPicker();
+    updateDraft();
+    renderTaskbar();
+  </script>
+</body>
+</html>

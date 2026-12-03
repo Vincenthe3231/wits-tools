@@ -1,0 +1,636 @@
+<!doctype html>
+<!-- Standalone design preview. The launcher and sample windows exist only in this page. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Project wheel | WITS Tools</title>
+  <style>
+    /* Use the WITS paper and moss palette, with brighter accents inside the wheel. */
+    :root {
+      color-scheme: light;
+      font-family: "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      color: #24312b;
+      background: #f2f1e8;
+      --paper: #fefaf3;
+      --muted: #51645b;
+      --accent: #24483d;
+      --line: #d7dfd1;
+      --night: #17271f;
+      --night-text: #f1f7ee;
+      --night-muted: #bed1c4;
+      --lime: #e4f3b4;
+      --ease: cubic-bezier(.23, 1, .32, 1);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+    button { font: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+    .wrap { width: min(1192px, 100% - 64px); margin-inline: auto; }
+    .masthead { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 18px; border-bottom: 1px solid var(--line); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: .875rem; }
+    .brand-mark { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; color: white; background: var(--accent); }
+    .preview-label { color: var(--muted); font-size: .8125rem; text-align: right; }
+    .intro { padding-block: 27px 23px; }
+    h1 { margin: 0; font-size: clamp(2.7rem, 6vw, 4.8rem); line-height: .96; letter-spacing: -.067em; font-weight: 650; }
+    .intro p { margin: 12px 0 0; color: var(--muted); }
+    .workspace { display: grid; align-items: stretch; grid-template-columns: minmax(0, 1fr) minmax(245px, 306px); gap: 16px; padding-bottom: 24px; }
+
+    /* Keep the wheel centered on its launcher. Circles and the four cues show the possible directions. */
+    .scene {
+      position: relative;
+      display: grid;
+      place-items: center;
+      isolation: isolate;
+      min-height: 514px;
+      overflow: hidden;
+      border-radius: 18px;
+      border: 1px solid #486455;
+      color: var(--night-text);
+      background:
+        repeating-radial-gradient(circle at 50% 50%, transparent 0 27px, #def6d90c 28px 29px, transparent 30px 56px),
+        radial-gradient(ellipse at 48% 45%, #355945, transparent 63%),
+        linear-gradient(145deg, #253e32, #142820 80%);
+    }
+    .scene::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: linear-gradient(90deg, transparent calc(50% - .5px), #b3cdb326 50%, transparent calc(50% + .5px)),
+        linear-gradient(transparent calc(50% - .5px), #b3cdb326 50%, transparent calc(50% + .5px));
+      pointer-events: none;
+    }
+    .scene button:focus-visible { outline-color: var(--lime); }
+    .scene-heading {
+      position: absolute;
+      z-index: 3;
+      inset: 14px 16px auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+    }
+    .scene-heading span:first-child { font-size: .875rem; font-weight: 650; }
+    .scene-heading span:last-child {
+      color: var(--night-muted);
+      font: .75rem/1.3 "Cascadia Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+    .gesture-hint {
+      position: absolute;
+      z-index: 3;
+      inset: auto 14px 12px;
+      margin: 0;
+      text-align: center;
+      color: var(--night-muted);
+      font-size: .8125rem;
+      pointer-events: none;
+    }
+
+    /* A ring and four readable cards share one hit area during the right-button gesture. */
+    .dial {
+      position: relative;
+      width: min(412px, 100% - 24px);
+      aspect-ratio: 1;
+      transform: translate(var(--dial-x, 0px), var(--dial-y, 0px));
+    }
+    .orbit, .sectors, .highlight, .launcher {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+    }
+    .orbit {
+      inset: 5%;
+      border: 1px solid #a4c6ad50;
+      box-shadow: 0 0 0 12px #a4c6ad12, inset 0 0 0 12px #a4c6ad0a;
+      pointer-events: none;
+    }
+    .sectors, .highlight {
+      pointer-events: none;
+      mask-image: radial-gradient(circle closest-side, transparent 0 31%, #000 32% 96%, transparent 97%);
+    }
+    .sectors {
+      background: repeating-conic-gradient(from -44deg, #142c22eb 0deg 86deg, #84ad927a 87deg 89deg, #142c22eb 90deg);
+    }
+    .highlight {
+      background: conic-gradient(from var(--sector-angle, 0deg), #b9dc884f 0deg 87deg, transparent 87deg);
+    }
+    .choices { position: absolute; inset: 0; animation: wheel-in 160ms var(--ease); }
+    @keyframes wheel-in { from { opacity: 0; scale: .975; } to { opacity: 1; scale: 1; } }
+    .choice {
+      position: absolute;
+      z-index: 1;
+      translate: -50% -50%;
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 3px;
+      min-height: 68px;
+      min-width: 75px;
+      padding: 5px 8px;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      color: var(--night-text);
+      background: transparent;
+      text-align: center;
+    }
+    .choice[data-index="0"] { left: 50%; top: 16%; }
+    .choice[data-index="1"] { left: 83%; top: 50%; }
+    .choice[data-index="2"] { left: 50%; top: 84%; }
+    .choice[data-index="3"] { left: 17%; top: 50%; }
+    .choice-name { font-size: .875rem; font-weight: 650; }
+    .choice-count { color: var(--night-muted); font-size: .75rem; }
+    .choice[data-selected="true"] {
+      border-color: #d5eb9eb0;
+      background: #294838;
+      box-shadow: 0 0 20px #b9dc8825;
+    }
+    .identity {
+      display: grid;
+      place-items: center;
+      flex: none;
+      width: 29px;
+      height: 29px;
+      border-radius: 7px;
+      background: var(--tile, #deedb9);
+      color: #25392b;
+      font-size: .75rem;
+      font-weight: 750;
+    }
+    .identity[data-tone="moss"] { --tile: #d7e9a9; }
+    .identity[data-tone="clay"] { --tile: #f3d1b1; }
+    .identity[data-tone="sky"] { --tile: #c5e4e5; }
+    .identity[data-tone="lilac"] { --tile: #e3d5f0; }
+
+    /* The hold cue and hover state update independently of the wheel's entrance animation. */
+    .launcher {
+      z-index: 2;
+      inset: 36%;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      gap: 5px;
+      width: 28%;
+      height: 28%;
+      border: 1px solid #91b7a0;
+      background: #1c382b;
+      color: var(--night-text);
+      box-shadow: 0 11px 35px #0a2118a1;
+      user-select: none;
+    }
+    .launcher:hover { background: #294838; }
+    .launcher strong { font-size: .8125rem; }
+    .launcher small { color: var(--night-muted); font-size: .6875rem; }
+    .launcher .identity { width: 24px; height: 24px; border-radius: 6px; }
+    .hold-ring {
+      position: absolute;
+      z-index: 3;
+      left: var(--press-x);
+      top: var(--press-y);
+      width: 32px;
+      height: 32px;
+      border: 2px solid #b6d2b769;
+      border-radius: 50%;
+      translate: -50% -50%;
+      pointer-events: none;
+    }
+    .hold-ring::before {
+      content: "";
+      position: absolute;
+      inset: -2px;
+      border: 2px solid transparent;
+      border-right-color: var(--lime);
+      border-radius: 50%;
+      animation: hold-turn var(--hold-time, 500ms) linear both;
+    }
+    @keyframes hold-turn { to { rotate: 1turn; } }
+
+    /* The selected project opens a normal list of individually selectable windows. */
+    .window-list, .sample-context {
+      position: absolute;
+      z-index: 4;
+      width: min(386px, 100% - 32px);
+      padding: 13px;
+      border: 1px solid #7da389;
+      border-radius: 13px;
+      color: var(--night-text);
+      background: #1b3327;
+      box-shadow: 0 20px 54px #071b11b0;
+      animation: wheel-in 160ms var(--ease);
+    }
+    .list-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 3px 7px; }
+    .list-header h2 { margin: 0; font-size: 1.125rem; }
+    .list-header p { margin: 3px 0 0; font-size: .8125rem; color: var(--night-muted); }
+    .back {
+      min-height: 44px;
+      padding: 5px 11px;
+      border: 1px solid #789c85;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--night-text);
+      font-size: .8125rem;
+    }
+    .back:hover { background: #345244; }
+    .rows { display: grid; gap: 3px; padding: 3px; }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 48px;
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: #274335;
+      color: var(--night-text);
+      text-align: left;
+    }
+    .row:hover { border-color: #789c85; background: #345244; }
+    .row strong, .row small { display: block; overflow-wrap: anywhere; }
+    .row strong { font-size: .875rem; font-weight: 650; }
+    .row small { color: var(--night-muted); font-size: .75rem; }
+    .sample-context { width: min(290px, 100% - 32px); }
+    .sample-context .rows { padding: 0; }
+
+    /* Preview instructions and the foreground result sit outside the gesture surface. */
+    .panel { display: flex; flex-direction: column; gap: 16px; padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: var(--paper); }
+    .panel h2 { margin: 0; font-size: 1.2rem; letter-spacing: -.02em; }
+    .panel ol { display: grid; gap: 9px; padding-left: 21px; margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.5; }
+    .panel ol strong { color: #24312b; }
+    .panel p { margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.45; }
+    .gesture-toggle {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding-inline: 8px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font-size: .875rem;
+    }
+    .gesture-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+    .gesture-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .open-button {
+      min-height: 45px;
+      padding: 8px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--accent);
+      color: white;
+      font-size: .875rem;
+      font-weight: 650;
+    }
+    .open-button:hover { background: #345d4d; }
+    .active-window { display: grid; gap: 6px; margin-top: auto; padding-top: 13px; border-top: 1px solid var(--line); }
+    .active-window .foreground { color: #24312b; font-size: .9375rem; font-weight: 650; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    @media (max-width: 720px) {
+      .wrap { width: calc(100% - 28px); }
+      .workspace { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+      .scene { min-height: 427px; }
+      .panel { gap: 12px; }
+    }
+    @media (max-width: 430px) {
+      .dial { width: min(330px, 100% - 12px); }
+      .choice { min-width: 63px; padding-inline: 4px; }
+      .launcher small { display: none; }
+      .scene { min-height: 375px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .choices, .window-list, .sample-context, .hold-ring::before { animation: none; }
+      .hold-ring::before { border-color: var(--lime); }
+    }
+    @media (forced-colors: active) {
+      .choice[data-selected="true"], .hold-ring::before { border-color: Highlight; }
+      .scene button:focus-visible { outline-color: Highlight; }
+    }
+  </style>
+</head>
+<body>
+  <header class="masthead wrap">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">W</span> WITS Tools</div>
+    <span class="preview-label">Interactive planning preview</span>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <h1>Project wheel</h1>
+      <p>Point to a project, then pick the window you want.</p>
+    </div>
+    <div class="workspace">
+      <!-- The desktop below simulates a gesture armed anywhere in Windows. -->
+      <section class="scene" id="scene" aria-label="Simulated desktop">
+        <div class="scene-heading"><span>Simulated desktop</span><span id="phase">Ready</span></div>
+        <span class="hold-ring" id="hold-ring" aria-hidden="true" hidden></span>
+        <div class="dial" id="dial">
+          <div class="orbit" aria-hidden="true"></div>
+          <div class="choices" id="choices" role="group" aria-label="Open project groups" hidden>
+            <div class="sectors" aria-hidden="true"></div>
+            <div class="highlight" id="highlight" aria-hidden="true" hidden></div>
+          </div>
+          <button class="launcher" id="launcher" type="button" aria-label="Open project wheel" aria-controls="choices" aria-expanded="false">
+            <span class="identity" aria-hidden="true">W</span>
+            <strong id="launcher-label">Open wheel</strong>
+            <small>Click to open</small>
+          </button>
+        </div>
+        <section class="window-list" id="window-list" role="region" aria-labelledby="list-title" hidden>
+          <div class="list-header">
+            <div><h2 id="list-title"></h2><p id="list-count"></p></div>
+            <button class="back" id="back" type="button">Back to wheel</button>
+          </div>
+          <div class="rows" id="window-rows"></div>
+        </section>
+        <section class="sample-context" id="context" role="region" aria-labelledby="context-title" hidden>
+          <div class="list-header"><h2 id="context-title">Sample context menu</h2></div>
+          <div class="rows">
+            <button class="row" id="context-close" type="button">Dismiss</button>
+          </div>
+        </section>
+        <p class="gesture-hint" id="gesture-hint">Right-hold anywhere on the desktop to open the wheel.</p>
+      </section>
+      <aside class="panel" aria-labelledby="try-title">
+        <h2 id="try-title">Try the gesture</h2>
+        <ol>
+          <li><strong id="hold-instruction"></strong> Press the right mouse button anywhere on the simulated desktop.</li>
+          <li><strong>Move after the wheel opens.</strong> Moving early cancels that hold. Release before trying again.</li>
+          <li><strong>Release to see its windows.</strong> Choose a window to bring it forward.</li>
+        </ol>
+        <label class="gesture-toggle"><input id="gesture-enabled" type="checkbox" checked> Enable right-button hold</label>
+        <button class="open-button" id="open-wheel" type="button">Open wheel</button>
+        <p>Use the arrow keys and Enter when the wheel is open. Return to the center or press Esc to cancel.</p>
+        <div class="active-window" aria-live="polite">
+          <p>Foreground sample window</p>
+          <p class="foreground" id="foreground">WITS Tools</p>
+          <p id="foreground-app">VS Code · Work</p>
+        </div>
+      </aside>
+    </div>
+    <p class="sr-only" id="announce" role="status"></p>
+  </main>
+  <script>
+    // Four live project groups keep the targets large and the sample windows distinct.
+    const projects = [
+      { name: "Work", mark: "W", tone: "moss", windows: [["VS", "WITS Tools", "VS Code"], ["Fx", "Windows taskbar research", "Firefox"], ["FE", "Project files", "File Explorer"]] },
+      { name: "Studio", mark: "S", tone: "clay", windows: [["ED", "Component library", "Visual Editor"], ["FE", "Reference images", "File Explorer"]] },
+      { name: "Research", mark: "R", tone: "sky", windows: [["Fx", "Reading notes", "Firefox"], ["ME", "Feasibility notes", "Markdown Editor"], ["PS", "Windows API samples", "Terminal"]] },
+      { name: "Personal", mark: "P", tone: "lilac", windows: [["CA", "This week", "Calendar"], ["FE", "Personal files", "File Explorer"]] },
+    ];
+    const HOLD_MS = 500;
+    const PRE_HOLD_DRAG = 12;
+    const get = (id) => document.getElementById(id);
+    const launcher = get("launcher");
+    const wheel = get("choices");
+    const dial = get("dial");
+    const scene = get("scene");
+    const gestureEnabled = get("gesture-enabled");
+    const sideControl = get("open-wheel");
+    const windowList = get("window-list");
+    const windowRows = get("window-rows");
+    const context = get("context");
+    const highlight = get("highlight");
+    const arrows = ["ArrowUp", "ArrowRight", "ArrowDown", "ArrowLeft"];
+    const states = {
+      idle: ["Ready", "Right-hold anywhere on the desktop to open the wheel."],
+      holding: ["Holding · " + HOLD_MS / 1000 + " s", "Keep the pointer still until the wheel opens."],
+      drag: ["Hold canceled", "Release the right button before trying again."],
+      gesture: ["Choose a project", "Move toward a project and release. Release in the center to cancel."],
+      browse: ["Choose a project", "Select a project, or press Esc to close."],
+      list: ["Choose a window", "Select a window to bring it forward."],
+      context: ["Short right-click", "A short click opens the sample context menu."],
+    };
+    let mode = "idle";
+    let selected = -1;
+    let pointer = null;
+    let returnFocus = launcher;
+    let wheelButtons;
+
+    // Create the accessible button labels from the sample records.
+    function element(tag, className, value) {
+      const item = document.createElement(tag);
+      item.className = className;
+      if (value !== undefined) item.textContent = value;
+      return item;
+    }
+
+    function identity(mark, tone) {
+      const item = element("span", "identity", mark);
+      item.dataset.tone = tone;
+      item.setAttribute("aria-hidden", "true");
+      return item;
+    }
+
+    function setMode(next) {
+      mode = next;
+      const open = next === "gesture" || next === "browse";
+      wheel.hidden = !open;
+      dial.hidden = next === "list" || next === "context";
+      windowList.hidden = next !== "list";
+      context.hidden = next !== "context";
+      get("hold-ring").hidden = next !== "holding";
+      launcher.setAttribute("aria-expanded", String(open));
+      get("launcher-label").textContent = open ? "Cancel" : "Open wheel";
+      const wording = next === "idle" && !gestureEnabled.checked
+        ? ["Right-button hold off", "Use Open wheel to try the picker."]
+        : states[next];
+      get("phase").textContent = wording[0];
+      get("gesture-hint").textContent = wording[1];
+      scene.dataset.state = next;
+    }
+
+    function select(index) {
+      selected = index;
+      for (const [position, button] of wheelButtons.entries()) button.dataset.selected = String(index === position);
+      highlight.hidden = index < 0;
+      if (index >= 0) highlight.style.setProperty("--sector-angle", (index * 90 - 44) + "deg");
+    }
+
+    function openWheel(origin) {
+      returnFocus = origin;
+      resetDialPosition();
+      setMode("browse");
+      select(0);
+      wheelButtons[0].focus();
+    }
+
+    function cancel(restoreFocus = true) {
+      clearPointer();
+      resetDialPosition();
+      setMode("idle");
+      select(-1);
+      if (restoreFocus) returnFocus.focus();
+    }
+
+    // Center the wheel on the press unless it needs to shift inward at a desktop edge.
+    function resetDialPosition() {
+      dial.style.removeProperty("--dial-x");
+      dial.style.removeProperty("--dial-y");
+    }
+
+    function positionDialAt(press) {
+      const bounds = scene.getBoundingClientRect();
+      const diameter = dial.offsetWidth;
+      const maxX = Math.max(0, (bounds.width - diameter) / 2 - 10);
+      const maxY = Math.max(0, (bounds.height - diameter) / 2 - 33);
+      const x = press.x - bounds.left - bounds.width / 2;
+      const y = press.y - bounds.top - bounds.height / 2;
+      dial.style.setProperty("--dial-x", Math.max(-maxX, Math.min(maxX, x)) + "px");
+      dial.style.setProperty("--dial-y", Math.max(-maxY, Math.min(maxY, y)) + "px");
+    }
+
+    // Selecting a project opens its list, and selecting a window updates the foreground result.
+    function showWindows(index) {
+      const project = projects[index];
+      select(index);
+      get("list-title").textContent = project.name;
+      get("list-count").textContent = project.windows.length + " open windows";
+      windowRows.replaceChildren(...project.windows.map(([mark, title, app]) => {
+        const row = element("button", "row");
+        row.type = "button";
+        const caption = element("span", "");
+        caption.append(element("strong", "", title), element("small", "", app));
+        row.append(identity(mark, project.tone), caption);
+        row.addEventListener("click", () => {
+          get("foreground").textContent = title;
+          get("foreground-app").textContent = app + " · " + project.name;
+          cancel();
+        });
+        return row;
+      }));
+      setMode("list");
+      windowRows.firstElementChild.focus();
+    }
+
+    wheelButtons = projects.map((project, index) => {
+      const button = element("button", "choice");
+      button.type = "button";
+      button.dataset.index = index;
+      button.setAttribute("aria-label", project.name + ", " + project.windows.length + " open windows");
+      button.append(identity(project.mark, project.tone), element("span", "choice-name", project.name),
+        element("span", "choice-count", project.windows.length + " windows"));
+      button.addEventListener("focus", () => select(index));
+      button.addEventListener("mouseenter", () => { if (mode === "browse") select(index); });
+      button.addEventListener("click", () => showWindows(index));
+      wheel.append(button);
+      return button;
+    });
+
+    // Interpret pointer direction inside the ring. Its center, divider gaps, and outside edge cancel.
+    function sectorAt(event) {
+      if (pointer && distanceFromPress(event) <= PRE_HOLD_DRAG) return -1;
+      const box = dial.getBoundingClientRect();
+      const x = event.clientX - box.left - box.width / 2;
+      const y = event.clientY - box.top - box.height / 2;
+      const distance = Math.hypot(x, y);
+      if (distance < box.width * .18 || distance > box.width * .49) return -1;
+      const direction = (Math.atan2(x, -y) * 180 / Math.PI + 360) % 360;
+      const sector = Math.round(direction / 90);
+      return Math.abs(direction - sector * 90) > 42 ? -1 : sector % projects.length;
+    }
+
+    function clearPointer() {
+      if (!pointer) return;
+      const held = pointer;
+      pointer = null;
+      clearTimeout(held.timer);
+      if (scene.hasPointerCapture(held.id)) scene.releasePointerCapture(held.id);
+    }
+
+    function distanceFromPress(event) {
+      return Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y);
+    }
+
+    scene.addEventListener("pointerdown", (event) => {
+      if (event.button !== 2 || event.pointerType !== "mouse" || pointer || !gestureEnabled.checked) return;
+      event.preventDefault();
+      returnFocus = launcher;
+      scene.setPointerCapture(event.pointerId);
+      pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      const bounds = scene.getBoundingClientRect();
+      scene.style.setProperty("--press-x", (pointer.x - bounds.left) + "px");
+      scene.style.setProperty("--press-y", (pointer.y - bounds.top) + "px");
+      resetDialPosition();
+      select(-1);
+      setMode("holding");
+      pointer.timer = setTimeout(() => {
+        positionDialAt(pointer);
+        setMode("gesture");
+      }, HOLD_MS);
+    });
+    window.addEventListener("pointermove", (event) => {
+      if (pointer?.id !== event.pointerId) return;
+      if ((event.buttons & 2) === 0) {
+        cancel();
+        return;
+      }
+      if (mode === "holding" && distanceFromPress(event) > PRE_HOLD_DRAG) {
+        clearTimeout(pointer.timer);
+        setMode("drag");
+      }
+      if (mode === "gesture") select(sectorAt(event));
+    });
+    window.addEventListener("pointerup", (event) => {
+      if (pointer?.id !== event.pointerId || event.button !== 2) return;
+      const endingMode = mode === "holding" && distanceFromPress(event) > PRE_HOLD_DRAG ? "drag" : mode;
+      const index = endingMode === "gesture" ? sectorAt(event) : -1;
+      clearPointer();
+      if (endingMode === "holding") {
+        setMode("context");
+        get("context-close").focus();
+      } else if (index >= 0) {
+        showWindows(index);
+      } else {
+        cancel();
+        if (endingMode === "gesture") get("announce").textContent = "Wheel canceled.";
+      }
+    });
+    // Only the enabled simulated desktop handles its right-click menu.
+    scene.addEventListener("contextmenu", (event) => {
+      if (gestureEnabled.checked) event.preventDefault();
+    });
+    window.addEventListener("pointercancel", (event) => { if (pointer?.id === event.pointerId) cancel(); });
+    scene.addEventListener("lostpointercapture", (event) => {
+      if (pointer?.id === event.pointerId && (event.buttons & 2) === 0) cancel();
+    });
+    window.addEventListener("blur", () => { if (pointer) cancel(false); });
+    gestureEnabled.addEventListener("change", () => cancel(false));
+
+    // A click or keyboard activation offers the same two-stage picker without a timed gesture.
+    launcher.addEventListener("click", () => {
+      if (mode === "browse") cancel();
+      else openWheel(launcher);
+    });
+    sideControl.addEventListener("click", () => openWheel(sideControl));
+    get("back").addEventListener("click", () => {
+      setMode("browse");
+      wheelButtons[Math.max(selected, 0)].focus();
+    });
+    get("context-close").addEventListener("click", () => cancel());
+    wheel.addEventListener("keydown", (event) => {
+      const index = arrows.indexOf(event.key);
+      if (index < 0) return;
+      event.preventDefault();
+      wheelButtons[index].focus();
+    });
+    windowRows.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const rows = Array.from(windowRows.children);
+      const index = rows.indexOf(document.activeElement);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      event.preventDefault();
+      rows[(index + rows.length + step) % rows.length].focus();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || (mode === "idle" && !pointer)) return;
+      event.preventDefault();
+      cancel();
+    });
+    scene.style.setProperty("--hold-time", HOLD_MS + "ms");
+    get("hold-instruction").textContent = "Hold still for " + HOLD_MS / 1000 + " seconds.";
+    setMode("idle");
+  </script>
+</body>
+</html>
