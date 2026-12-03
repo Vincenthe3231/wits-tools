@@ -47,33 +47,38 @@
   max-inline-size: calc(100% - var(--editor-section-inset));
 }
 
-/* Hide every child block and keep the toggle alongside the heading text. */
+/* Hide the blocks in collapsed sections. */
 .editor-writing-surface .tiptap .editor-folded-block {
   display: none;
 }
 
+/* Keep the toggle beside the heading text and align it with the first line. */
+.editor-writing-surface .tiptap .editor-heading-with-toggle {
+  position: relative;
+  box-sizing: border-box;
+  inline-size: fit-content;
+  padding-inline-end: 2rem;
+}
+
 .editor-writing-surface .editor-heading-toggle {
-  display: inline-grid;
+  position: absolute;
+  inset-block-start: max(0px, calc((1lh - 28px) / 2));
+  inset-inline-end: 0;
+  display: grid;
   width: 28px;
   height: 28px;
-  margin-inline-start: 0.35rem;
   padding: 0;
   place-items: center;
   color: var(--accent-strong);
-  vertical-align: middle;
 }
 
-.editor-heading-toggle::after {
-  width: 7px;
-  height: 7px;
-  border: solid currentColor;
-  border-width: 0 2px 2px 0;
-  content: "";
-  transform: rotate(45deg) translate(-1px, -1px);
+.editor-heading-toggle svg {
+  width: 18px;
+  height: 18px;
 }
 
-.editor-heading-toggle[aria-expanded="false"]::after {
-  transform: rotate(-45deg);
+.editor-heading-toggle[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
 }
 
 /* Anchor block controls to the pane edge independently of paragraph indentation. */

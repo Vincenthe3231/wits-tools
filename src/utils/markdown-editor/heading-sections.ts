@@ -3,6 +3,8 @@ import { Extension } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { h, render } from "vue";
+import WorkspaceIcon from "../../components/ui/WorkspaceIcon.vue";
 
 // Heading levels define a section only among siblings in the same container.
 export function headingSection(parent: Node, index: number, start: number) {
@@ -65,7 +67,9 @@ function headingState(doc: Node, folded: Set<number>): HeadingState {
     const firstChild = pos + node.nodeSize;
     if (firstChild === end) return;
     const closed = folded.has(pos);
-    const label = node.textContent.trim() || "Untitled heading";
+    const title = node.textContent.trim();
+    if (!title && !closed) return;
+    const label = title || "Untitled heading";
     if (closed) {
       valid.add(pos);
       hidden.push({ from: firstChild, to: end });
@@ -75,13 +79,16 @@ function headingState(doc: Node, folded: Set<number>): HeadingState {
         childPos = after;
       }
     }
-    decorations.push(Decoration.widget(firstChild - 1, (view, getPos) => {
+    decorations.push(Decoration.node(pos, firstChild, { class: "editor-heading-with-toggle" }));
+    // Keep ProseMirror's trailing break and caret geometry driven by the heading text.
+    decorations.push(Decoration.widget(pos + 1, (view, getPos) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "editor-heading-toggle";
       button.setAttribute("aria-expanded", String(!closed));
       button.setAttribute("aria-label", `${closed ? "Expand" : "Collapse"} ${label}`);
       button.title = closed ? "Expand section" : "Collapse section";
+      render(h(WorkspaceIcon, { name: "chevron" }), button);
       button.addEventListener("click", () => {
         const anchor = getPos();
         if (anchor === undefined) return;
@@ -102,7 +109,15 @@ function headingState(doc: Node, folded: Set<number>): HeadingState {
         }
       });
       return button;
-    }, { side: 1, stopEvent: () => true, ignoreSelection: true, key: JSON.stringify([pos, closed, label]) }));
+    }, {
+      side: -1,
+      stopEvent: () => true,
+      ignoreSelection: true,
+      destroy: (button) => {
+        if (button instanceof HTMLButtonElement) render(null, button);
+      },
+      key: JSON.stringify([pos, closed, label]),
+    }));
   });
 
   return { folded: valid, hidden, decorations: DecorationSet.create(doc, decorations) };
