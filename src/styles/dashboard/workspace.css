@@ -139,7 +139,8 @@
 }
 
 /* Pair raised icon tiles with inset fields and visible active-route indicators. */
-.workspace-shell svg {
+/* Keep the icon exclusion from increasing specificity over Board artwork sizing. */
+.workspace-shell svg:where(:not(.workspace-direction-icon)) {
   flex: none;
   width: 1.2rem;
   height: 1.2rem;
@@ -152,6 +153,10 @@
   display: flex;
   align-items: center;
   gap: 0.65rem;
+}
+
+.dashboard-primary {
+  gap: var(--workspace-icon-gap);
 }
 
 .workspace-brand {

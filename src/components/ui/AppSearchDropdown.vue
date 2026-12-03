@@ -91,7 +91,7 @@ function choose(value: unknown) {
 .search-dropdown-option {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--workspace-icon-gap);
 }
 
 .search-dropdown-trigger {

@@ -20,6 +20,7 @@ import { editorNotice } from "../../const/markdown-editor/errors";
 import { notify } from "../../composables/use-notifications";
 import { openingCodeFence } from "../../utils/markdown-editor/code-fences";
 import AppActionMenu from "../AppActionMenu.vue";
+import WorkspaceIcon from "../ui/WorkspaceIcon.vue";
 import EditorCaret from "./EditorCaret.vue";
 
 const props = defineProps<{ modelValue: string; locked: boolean }>();
@@ -221,7 +222,7 @@ defineExpose({ focus: () => view?.focus(), pastingImage });
         <template #trigger>
           <button class="app-action-menu-trigger source-bold-trigger" type="button" :disabled="locked || pastingImage">
             Bold
-            <span class="app-dropdown-chevron motion-safe:transition-transform motion-safe:duration-(--motion-sweep) motion-safe:ease-sweep" aria-hidden="true" />
+            <WorkspaceIcon name="chevron" class="app-dropdown-chevron" />
           </button>
         </template>
         <DropdownMenuItem class="app-dropdown-item" @select="returnToSourceAfterBold = wrapEmphasis('**')">Asterisks (**)</DropdownMenuItem>

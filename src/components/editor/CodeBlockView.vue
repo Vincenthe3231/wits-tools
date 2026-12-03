@@ -144,11 +144,6 @@ async function copyCode() {
   padding-inline: 0.3rem;
 }
 
-.code-block-header svg {
-  width: 0.85rem;
-  height: 0.85rem;
-}
-
 .code-block-disclosure[aria-expanded="false"] svg {
   transform: rotate(-90deg);
 }

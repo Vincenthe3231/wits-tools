@@ -98,7 +98,7 @@
   gap: 2px;
 }
 
-.browser-button svg,
+.browser-button svg:not(.workspace-direction-icon),
 .browser-toolbar .workspace-theme-toggle svg {
   width: 18px;
   height: 18px;

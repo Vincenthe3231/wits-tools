@@ -4,6 +4,7 @@ import {
   SelectContent, SelectIcon, SelectItem, SelectItemIndicator, SelectItemText,
   SelectPortal, SelectRoot, SelectTrigger, SelectValue, SelectViewport,
 } from "reka-ui";
+import WorkspaceIcon from "./ui/WorkspaceIcon.vue";
 
 // Forward label associations and validation attributes to the interactive trigger.
 defineOptions({ inheritAttrs: false });
@@ -21,7 +22,7 @@ const model = defineModel<T>();
       <SelectValue v-if="!compact" :placeholder="placeholder" />
       <!-- Rotate the custom chevron with the same timing as the trigger sweep. -->
       <SelectIcon as-child>
-        <span class="app-dropdown-chevron motion-safe:transition-transform motion-safe:duration-(--motion-sweep) motion-safe:ease-sweep" />
+        <WorkspaceIcon name="chevron" class="app-dropdown-chevron" />
       </SelectIcon>
     </SelectTrigger>
 

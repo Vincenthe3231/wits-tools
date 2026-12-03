@@ -4,7 +4,8 @@
 defineProps<{
   name: "brand" | "home" | "document" | "search" | "arrow" | "sun" | "theme" | "sidebar" | "globe" | "trash" | "lock" | "reload"
     | "new-document" | "folder" | "chevron" | "list" | "grid" | "more" | "pin" | "visual-document" | "house"
-    | "pointer" | "pan" | "note" | "text" | "mind-map" | "flowchart" | "connector";
+    | "pointer" | "pan" | "note" | "text" | "mind-map" | "flowchart" | "connector"
+    | "line" | "line-connector" | "elbow-connector" | "curve-connector";
 }>();
 </script>
 
@@ -12,6 +13,7 @@ defineProps<{
   <!-- The neighboring text or control name supplies the accessible label. -->
   <svg
     aria-hidden="true"
+    :class="{ 'workspace-direction-icon': ['arrow', 'chevron', 'line', 'line-connector', 'elbow-connector', 'curve-connector'].includes(name) }"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
@@ -43,6 +45,10 @@ defineProps<{
     <path v-else-if="name === 'mind-map'" d="M3 10h5v5H3zM16 3h5v5h-5zm0 13h5v5h-5zM8 12h4m0-7v13m0-13h4m-4 13h4" />
     <path v-else-if="name === 'flowchart'" d="m12 3 6 5-6 5-6-5zM12 13v4m-7 0h14v4H5z" />
     <path v-else-if="name === 'connector'" d="M4 18h5v-6h9m-3-3 3 3-3 3M4 18h.01" />
+    <path v-else-if="name === 'line'" d="M5 19 19 5" />
+    <path v-else-if="name === 'line-connector'" d="M5 19 19 5m-7 0h7v7" />
+    <path v-else-if="name === 'elbow-connector'" d="M4 19h6v-9h10m-4-4 4 4-4 4" />
+    <path v-else-if="name === 'curve-connector'" d="M4 19v-2a7 7 0 0 1 7-7h9m-4-4 4 4-4 4" />
     <path
       v-else-if="name === 'search'"
       d="M20 20l-4.25-4.25M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z"

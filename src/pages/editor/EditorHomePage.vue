@@ -58,7 +58,7 @@ onActivated(() => page.value?.focus({ preventScroll: true }));
             <button class="editor-home-action editor-home-action-primary app-action-menu-trigger" type="button">
               <WorkspaceIcon name="new-document" />
               <span class="editor-action-details"><strong>New file</strong><span>Choose a document format</span></span>
-              <span class="app-dropdown-chevron motion-safe:transition-transform motion-safe:duration-(--motion-sweep) motion-safe:ease-sweep" aria-hidden="true" />
+              <WorkspaceIcon name="chevron" class="app-dropdown-chevron" />
             </button>
           </template>
           <DropdownMenuItem class="app-dropdown-item" text-value="Markdown Editor" @select="enterMarkdown('new')">

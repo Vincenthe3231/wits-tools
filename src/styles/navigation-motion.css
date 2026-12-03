@@ -5,6 +5,9 @@
   --motion-page: 180ms;
   --motion-panel: 140ms;
   --motion-menu: 120ms;
+  --motion-disclosure: 160ms;
+  --workspace-direction-icon-size: 1rem;
+  --workspace-icon-gap: 0.5rem;
   --motion-enter-ease: cubic-bezier(0.2, 0.7, 0.25, 1);
 }
 
@@ -82,7 +85,7 @@ button.app-select-trigger {
   align-self: start;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--workspace-icon-gap);
   width: 100%;
   min-height: 2.25rem;
   padding: 0.35rem 0.65rem;
@@ -94,19 +97,36 @@ button.app-select-trigger {
   cursor: pointer;
 }
 
-/* Keep the icon the same size regardless of the system font or selected label. */
-.app-dropdown-chevron {
-  display: inline-block;
-  flex: 0 0 0.5rem;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: translateY(-2px) rotate(45deg);
+.workspace-direction-icon {
+  display: block;
+  flex: none;
+  inline-size: var(--workspace-direction-icon-size);
+  block-size: var(--workspace-direction-icon-size);
 }
 
 :is(.app-select-trigger, .app-action-menu-trigger)[data-state="open"] .app-dropdown-chevron {
-  transform: translateY(2px) rotate(-135deg);
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-dropdown-chevron {
+    transition: transform var(--motion-disclosure) var(--motion-enter-ease);
+  }
+
+  .disclosure-enter-active,
+  .disclosure-leave-active {
+    transition: opacity var(--motion-disclosure) var(--motion-enter-ease);
+  }
+
+  .disclosure-enter-from,
+  .disclosure-leave-to {
+    opacity: 0;
+  }
+
+  .disclosure-leave-active,
+  .disclosure-leave-active * {
+    pointer-events: none !important;
+  }
 }
 
 button.app-select-compact {
