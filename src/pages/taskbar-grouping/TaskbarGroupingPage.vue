@@ -67,9 +67,11 @@ const projectGroups = computed(() => {
   return Array.from(groups.values());
 });
 const selectedProject = computed(() => projectGroups.value.find((project) =>
-  project.id === selectedProjectId.value && !project.active
+  project.id === selectedProjectId.value
 ));
-const requiredWindows = computed(() => selectedProject.value?.members.length === 1 ? 1 : 2);
+const singleAssignment = computed(() => !selectedProject.value?.members.length && selectedIds.value.length === 1);
+const canApplySelection = computed(() => !!selectedProject.value
+  && pending.value === null && !refreshError.value && !projectRefreshError.value && selectedIds.value.length > 0);
 
 // Keep selections that still exist after a refresh. Leave the last view
 // visible on failure, but gate grouping until the window list is current.
@@ -82,7 +84,7 @@ async function loadWindows() {
       (left, right) => left.title.localeCompare(right.title)
         || (left.appName ?? "").localeCompare(right.appName ?? ""),
     );
-    const availableIds = new Set(availableWindows.value.map((window) => window.id));
+    const availableIds = new Set(availableWindows.value.filter((window) => !window.elevated).map((window) => window.id));
     selectedIds.value = selectedIds.value.filter((id) => availableIds.has(id));
     refreshError.value = false;
   } catch {
@@ -174,6 +176,8 @@ async function changeGroups(
       message = "Another WITS Tools process may still own a selected window’s taskbar override. Try again once that process exits.";
     } else if (error === "taskbar_recovery_identity_still_owned") {
       message = "WITS Tools could not verify that a selected window’s taskbar override was safe to clear.";
+    } else if (error === "taskbar_window_elevated") {
+      message = "A selected window is running with higher Windows privileges than WITS Tools. Choose another window.";
     }
     actionError.value = { action, message };
   }
@@ -220,15 +224,21 @@ async function createProject() {
 // The backend revalidates the chosen windows before changing their taskbar IDs.
 function groupSelected() {
   const project = selectedProject.value;
-  if (!project || projectRefreshError.value || refreshError.value || selectedIds.value.length < requiredWindows.value) return;
+  if (!project || !canApplySelection.value) return;
   const ids = [...selectedIds.value];
+  const assigning = singleAssignment.value;
   return changeGroups(
     "group",
     async () => {
       await taskbarGrouping.applyGroup(ids, project.id);
       selectedIds.value = [];
+      selectedProjectId.value = undefined;
     },
-    `Grouped ${ids.length + project.members.length} windows in ${project.name}`,
+    assigning
+      ? `Assigned one window to ${project.name}`
+      : project.active
+      ? `Added ${ids.length} ${ids.length === 1 ? "window" : "windows"} to ${project.name}`
+      : `Grouped ${ids.length + project.members.length} windows in ${project.name}`,
     "Could not group the selected windows. Check that they are still open and try again. Use Restore all taskbar buttons if any buttons changed.",
   );
 }
@@ -360,14 +370,13 @@ function restore(groupId?: string) {
                   Switch windows
                 </button>
                 <button
-                  v-if="!group.active"
                   type="button"
-                  :aria-label="`Choose windows for ${group.name}`"
+                  :aria-label="group.active ? `Add windows to ${group.name}` : `Choose windows for ${group.name}`"
                   :aria-pressed="selectedProjectId === group.id"
                   :disabled="pending !== null || projectRefreshError"
                   @click="chooseProject(group.id)"
                 >
-                  {{ selectedProjectId === group.id ? "Choosing windows" : "Choose windows" }}
+                  {{ selectedProjectId === group.id ? "Choosing windows" : group.active ? "Add windows" : "Choose windows" }}
                 </button>
                 <button
                   v-if="group.active || group.members.length"
@@ -393,9 +402,9 @@ function restore(groupId?: string) {
               </h2>
               <p id="taskbar-selection-hint" class="tool-card-description">
                 {{ selectedProject
-                  ? requiredWindows === 1
+                  ? selectedProject.members.length
                     ? `Select at least one more window for ${selectedProject.name}.`
-                    : `Select at least two windows for ${selectedProject.name}.`
+                    : `Select windows for ${selectedProject.name}. One window keeps its normal taskbar button.`
                   : "Choose a saved project to select windows." }}
               </p>
             </div>
@@ -425,10 +434,13 @@ function restore(groupId?: string) {
               <ul class="tool-card-children taskbar-options">
                 <Card v-for="window in availableWindows" :key="window.id" as="li" variant="child" class="taskbar-option">
                   <label>
-                    <input v-model="selectedIds" type="checkbox" :value="window.id" />
+                    <input v-model="selectedIds" type="checkbox" :value="window.id" :disabled="window.elevated" />
                     <span class="taskbar-window-label">
                       <span>{{ window.title }}</span>
                       <span v-if="window.appName" class="tool-card-description">{{ window.appName }}</span>
+                      <span v-if="window.elevated" class="tool-card-description">
+                        Unavailable. Runs with higher Windows privileges than WITS Tools.
+                      </span>
                     </span>
                   </label>
                 </Card>
@@ -448,9 +460,13 @@ function restore(groupId?: string) {
               <button
                 type="submit"
                 class="primary-button"
-                :disabled="pending !== null || refreshError || projectRefreshError || selectedIds.length < requiredWindows"
+                :disabled="!canApplySelection"
               >
-                {{ pending === "group" ? "Grouping…" : "Group selected windows" }}
+                {{ selectedProject.active
+                  ? pending === "group" ? "Adding…" : "Add selected windows"
+                  : singleAssignment
+                    ? pending === "group" ? "Assigning…" : "Assign selected window"
+                    : pending === "group" ? "Grouping…" : "Group selected windows" }}
               </button>
             </div>
           </CardContent>

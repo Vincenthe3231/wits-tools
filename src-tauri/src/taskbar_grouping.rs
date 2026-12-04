@@ -64,6 +64,7 @@ pub(crate) struct WindowChoice {
     app_name: Option<String>,
     group_id: Option<Uuid>,
     grouped: bool,
+    elevated: bool,
 }
 
 // The hidden helper uses this entry before Tauri starts, so it never opens a
@@ -181,16 +182,24 @@ impl TaskbarState {
                 }
             }
         }
+        let own_integrity = native::process_integrity(std::process::id());
+        let mut elevated = HashMap::new();
         native::list()?
             .into_iter()
             .map(|(window, title)| {
                 let membership = memberships.get(&window);
+                let elevated = *elevated.entry(window.process_id).or_insert_with(|| {
+                    own_integrity
+                        .zip(native::process_integrity(window.process_id))
+                        .is_some_and(|(own, target)| target > own)
+                });
                 Ok(WindowChoice {
                     id: serde_json::to_string(&window)?,
                     title,
                     app_name: window.app_name(),
                     group_id: membership.map(|(id, _)| *id),
                     grouped: membership.is_some_and(|(_, grouped)| *grouped),
+                    elevated,
                 })
             })
             .collect()
@@ -257,27 +266,45 @@ impl TaskbarState {
             "Select each window only once."
         );
         let group_id = project_id.unwrap_or_else(Uuid::new_v4);
-        match groups.get(&group_id) {
+        let existing_count = match groups.get(&group_id) {
             Some(Group::Single(window)) if window.is_current()? && !unique.contains(window) => {
                 windows.push(*window);
+                0
             }
             Some(Group::Grouped(group)) => {
-                ensure!(
-                    group.surviving_windows().next().is_none(),
-                    "Restore this project before choosing its windows again."
-                );
-                groups.remove(&group_id);
+                windows.retain(|window| {
+                    !group
+                        .plan
+                        .members
+                        .iter()
+                        .any(|member| member.window == *window)
+                });
+                if windows.is_empty() {
+                    return Ok(group_id);
+                }
+                group.surviving_windows().take(2).count()
             }
-            _ => {}
-        }
-        ensure!(windows.len() >= 2, "Select at least two open windows.");
+            _ => 0,
+        };
+        let single_assignment = windows.len() + existing_count == 1 && project_id.is_some();
+        ensure!(
+            single_assignment || windows.len() + existing_count >= 2,
+            "Select at least two open windows to group."
+        );
         let recovery_directory = data_directory.join(RECOVERY_DIRECTORY);
         native::with_com(|| {
             // A previous writer may have died with no helper left. Recover its
             // windows before taking originals for a new activation.
             recovery::restore_orphans(&recovery_directory)?;
             let mut members = Vec::with_capacity(windows.len());
+            let own_integrity = native::process_integrity(std::process::id());
             for window in windows {
+                ensure!(
+                    !own_integrity
+                        .zip(native::process_integrity(window.process_id))
+                        .is_some_and(|(own, target)| target > own),
+                    "taskbar_window_elevated"
+                );
                 ensure!(
                     window.is_current()? && window.is_selectable(),
                     "A selected window is no longer eligible for taskbar grouping."
@@ -294,6 +321,20 @@ impl TaskbarState {
                 });
             }
             Self::recover_selected_identities(&groups, &recovery_directory, &mut members)?;
+            if single_assignment {
+                let window = members[0].window;
+                if let Some(Group::Grouped(group)) = groups.get(&group_id) {
+                    group.restore()?;
+                }
+                projects::save_members(data_directory, group_id, vec![window])
+                    .context("Could not remember the project’s selected window.")?;
+                groups.insert(group_id, Group::Single(window));
+                return Ok(group_id);
+            }
+            if let Some(Group::Grouped(group)) = groups.get_mut(&group_id) {
+                group.add_members(members, data_directory, group_id)?;
+                return Ok(group_id);
+            }
 
             let activation = Uuid::new_v4();
             let plan = RecoveryPlan {
@@ -318,14 +359,7 @@ impl TaskbarState {
             };
             let result = group.apply().and_then(|()| {
                 if let Some(id) = project_id.filter(|_| remember) {
-                    let selected = group
-                        .plan
-                        .members
-                        .iter()
-                        .map(|member| member.window)
-                        .collect();
-                    projects::save_members(data_directory, id, selected)
-                        .context("Could not remember the project’s selected windows.")?;
+                    ActiveGroup::remember_plan(&group.plan, data_directory, id)?;
                 }
                 Ok(())
             });
@@ -503,6 +537,56 @@ impl Group {
 }
 
 impl ActiveGroup {
+    fn add_members(&mut self, additions: Vec<Member>, directory: &Path, id: Uuid) -> Result<()> {
+        let mut next = RecoveryPlan {
+            group_app_id: self.plan.group_app_id.clone(),
+            members: self
+                .plan
+                .members
+                .iter()
+                .filter(|member| member.window.is_current().unwrap_or(true))
+                .cloned()
+                .collect(),
+        };
+        let start = next.members.len();
+        next.members.extend(additions);
+        self.journal.update_members(&next)?;
+        let result = Self::apply_members(
+            &mut self.recovery,
+            &next.group_app_id,
+            &next.members[start..],
+        )
+        .and_then(|()| Self::remember_plan(&next, directory, id));
+        if let Err(error) = result {
+            if let Err(rollback) = next.restore_members(&next.members[start..]) {
+                let app_id = next.group_app_id.as_slice();
+                // Keep tracking additions that may still use the group ID.
+                let mut candidates = next.members.split_off(start);
+                candidates.retain(|member| match member.window.is_current() {
+                    Ok(false) => false,
+                    Ok(true) => member
+                        .window
+                        .read_app_id()
+                        .map_or(true, |value| value.as_deref() == Some(app_id)),
+                    Err(_) => true,
+                });
+                self.plan.members.extend(candidates);
+                return Err(error.context(format!("Taskbar rollback was incomplete: {rollback:#}")));
+            }
+            // The expanded snapshot remains safe: its restore checks the
+            // current property before it can touch a rolled-back window.
+            return Err(error);
+        }
+        self.plan = next;
+        Ok(())
+    }
+
+    fn remember_plan(plan: &RecoveryPlan, directory: &Path, id: Uuid) -> Result<()> {
+        let selected = plan.members.iter().map(|member| member.window).collect();
+        projects::save_members(directory, id, selected)
+            .context("Could not remember the project’s selected windows.")
+    }
+
     // Keep the on-disk record until every surviving member verifies restoration.
     fn restore(&self) -> Result<()> {
         self.plan.restore()?;
@@ -522,10 +606,22 @@ impl ActiveGroup {
     // Revalidate each member immediately before changing it, and verify the
     // property after writing so the caller can roll back a partial application.
     fn apply(&mut self) -> Result<()> {
-        for member in &self.plan.members {
+        Self::apply_members(
+            &mut self.recovery,
+            &self.plan.group_app_id,
+            &self.plan.members,
+        )
+    }
+
+    fn apply_members(
+        recovery: &mut RecoveryProcess,
+        app_id: &[u16],
+        members: &[Member],
+    ) -> Result<()> {
+        for member in members {
             let window = member.window;
             ensure!(
-                self.recovery.is_running()?,
+                recovery.is_running()?,
                 "Taskbar crash recovery exited unexpectedly."
             );
             ensure!(
@@ -534,15 +630,14 @@ impl ActiveGroup {
                     && window.read_app_id()? == member.original,
                 "A selected window changed before it could be grouped."
             );
-            window.write_app_id(Some(&self.plan.group_app_id))?;
+            window.write_app_id(Some(app_id))?;
             ensure!(
-                window.is_current()?
-                    && window.read_app_id()?.as_deref() == Some(self.plan.group_app_id.as_slice()),
+                window.is_current()? && window.read_app_id()?.as_deref() == Some(app_id),
                 "Windows did not retain the project taskbar identity."
             );
         }
         ensure!(
-            self.recovery.is_running()?,
+            recovery.is_running()?,
             "Taskbar crash recovery exited unexpectedly."
         );
         Ok(())

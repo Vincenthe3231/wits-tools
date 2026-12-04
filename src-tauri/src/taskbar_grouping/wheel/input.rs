@@ -9,15 +9,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use tauri::AppHandle;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Security::{
-    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
-    TOKEN_QUERY, TokenIntegrityLevel,
-};
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
     MOUSEINPUT, SendInput, VK_ESCAPE,
@@ -30,6 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{Layout, Project, Session, Shared};
+use crate::taskbar_grouping::native::process_integrity;
 
 const HOLD: Duration = Duration::from_millis(250);
 const POLL_MS: u32 = 10;
@@ -63,6 +57,16 @@ struct Hook {
 impl Hook {
     fn accept(&self) -> bool {
         self.shared.enabled.load(Relaxed) && self.shared.ready.load(Relaxed)
+    }
+
+    fn can_pick(&self, session: &Session) -> bool {
+        self.accept() && self.shared.cancelled.load(Relaxed) != session.id
+    }
+
+    fn take_keyboard_choice(&self, session: &Session) -> Option<usize> {
+        let choice = self.shared.choice.swap(0, Relaxed);
+        let index = choice as u32 as usize;
+        ((choice >> 32) as u32 == session.id && index < session.count()).then_some(index)
     }
 
     fn pointer(&mut self, message: u32, point: POINT) -> bool {
@@ -124,12 +128,11 @@ impl Hook {
                     true
                 }
                 Press::Open(session) => {
-                    let selected =
-                        if self.accept() && self.shared.cancelled.load(Relaxed) != session.id {
-                            session.selection_at(point)
-                        } else {
-                            None
-                        };
+                    let selected = if self.can_pick(&session) {
+                        session.selection_at(point)
+                    } else {
+                        None
+                    };
                     self.finished = Some((session, selected));
                     true
                 }
@@ -151,23 +154,22 @@ impl Hook {
 
     fn tick(&mut self, app: &AppHandle) {
         if let Some((session, picked)) = self.finished.take() {
+            let picked = if self.can_pick(&session) {
+                self.take_keyboard_choice(&session).or(picked)
+            } else {
+                None
+            };
             session.close(app, picked);
         }
-        if let Press::Open(session) = &self.press {
-            let choice = self.shared.choice.swap(0, Relaxed);
-            let index = choice as u32 as usize;
-            if (choice >> 32) as u32 == session.id
-                && index < session.count()
-                && self.accept()
-                && self.shared.cancelled.load(Relaxed) != session.id
+        if let Press::Open(session) = &self.press
+            && self.can_pick(session)
+            && let Some(index) = self.take_keyboard_choice(session)
+        {
+            if let Press::Open(session) = std::mem::replace(&mut self.press, Press::SwallowRelease)
             {
-                if let Press::Open(session) =
-                    std::mem::replace(&mut self.press, Press::SwallowRelease)
-                {
-                    session.close(app, Some(index));
-                }
-                return;
+                session.close(app, Some(index));
             }
+            return;
         }
         match &self.press {
             Press::Pending { foreground, .. }
@@ -270,7 +272,7 @@ pub(super) fn start(app: AppHandle, shared: Arc<Shared>) -> Result<()> {
 }
 
 fn install(shared: &Arc<Shared>) -> Result<windows_sys::Win32::UI::WindowsAndMessaging::HHOOK> {
-    let integrity = process_integrity(unsafe { GetCurrentProcess() })
+    let integrity = process_integrity(std::process::id())
         .context("Could not check Windows input permissions.")?;
     HOOK.with(|slot| {
         *slot.borrow_mut() = Some(Hook {
@@ -341,38 +343,5 @@ fn can_replay(point: POINT, own_integrity: u32) -> bool {
     if pid == std::process::id() {
         return true;
     }
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if handle.is_null() {
-        return false;
-    }
-    let target = process_integrity(handle);
-    unsafe { CloseHandle(handle) };
-    target.is_some_and(|level| level <= own_integrity)
-}
-
-fn process_integrity(process: HANDLE) -> Option<u32> {
-    let mut token = null_mut();
-    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
-        return None;
-    }
-    let mut buffer = [0usize; 16];
-    let mut used = 0;
-    let ok = unsafe {
-        GetTokenInformation(
-            token,
-            TokenIntegrityLevel,
-            buffer.as_mut_ptr().cast(),
-            std::mem::size_of_val(&buffer) as u32,
-            &mut used,
-        )
-    } != 0;
-    let level = ok.then(|| unsafe {
-        let sid = (*(buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()))
-            .Label
-            .Sid;
-        let last = *GetSidSubAuthorityCount(sid) - 1;
-        *GetSidSubAuthority(sid, u32::from(last))
-    });
-    unsafe { CloseHandle(token) };
-    level
+    process_integrity(pid).is_some_and(|level| level <= own_integrity)
 }

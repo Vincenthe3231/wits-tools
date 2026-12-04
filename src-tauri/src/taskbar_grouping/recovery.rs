@@ -72,7 +72,7 @@ pub(super) fn reset_missing_identity(
     Ok(())
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Member {
     pub(super) window: WindowIdentity,
     pub(super) original: Option<Vec<u16>>,
@@ -88,8 +88,12 @@ impl RecoveryPlan {
     // A reused handle or a property changed by another owner needs no write.
     // Continue through the remaining windows even if one restore fails.
     pub(super) fn restore(&self) -> Result<()> {
+        self.restore_members(&self.members)
+    }
+
+    pub(super) fn restore_members(&self, members: &[Member]) -> Result<()> {
         let mut first_error = None;
-        for member in &self.members {
+        for member in members {
             if let Err(error) = self.restore_member(member) {
                 first_error.get_or_insert(error);
             }
@@ -159,7 +163,13 @@ impl RecoveryJournal {
     fn restore(&self) -> Result<()> {
         let activation =
             journal_activation(&self.path).context("Invalid taskbar recovery filename.")?;
-        let plan: RecoveryPlan = serde_json::from_reader(&self.file)?;
+        let plan: RecoveryPlan = match File::open(self.path.with_extension("members")) {
+            Ok(snapshot) => serde_json::from_reader(snapshot)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                serde_json::from_reader(&self.file)?
+            }
+            Err(error) => return Err(error.into()),
+        };
         ensure!(
             plan.group_app_id == activation_app_id(activation),
             "Invalid taskbar recovery identity."
@@ -168,12 +178,29 @@ impl RecoveryJournal {
         self.clear()
     }
 
+    // Keep the activation's original journal locked while atomically publishing
+    // the expanded recovery plan for the same Windows taskbar identity.
+    pub(super) fn update_members(&self, plan: &RecoveryPlan) -> Result<()> {
+        let directory = self
+            .path
+            .parent()
+            .context("Missing taskbar recovery directory.")?;
+        let temporary = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(temporary.as_file(), plan)?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(self.path.with_extension("members"))?;
+        Ok(())
+    }
+
     pub(super) fn clear(&self) -> Result<()> {
-        match fs::remove_file(&self.path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
+        for path in [self.path.with_extension("members"), self.path.clone()] {
+            match fs::remove_file(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
+        Ok(())
     }
 }
 

@@ -8,6 +8,7 @@ export type TaskbarWindow = {
   appName: string | null;
   groupId: string | null;
   grouped: boolean;
+  elevated: boolean;
 };
 
 // Saved project IDs survive across application sessions and window changes.

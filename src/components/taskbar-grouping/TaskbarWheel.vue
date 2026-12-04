@@ -86,6 +86,14 @@ function navigate(event: KeyboardEvent) {
     cancel();
     return;
   }
+  if (/^[1-9]$/.test(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    const index = Number(event.key) - 1;
+    if (index < sectors.value.length) {
+      event.preventDefault();
+      if (!event.repeat) choose(index);
+    }
+    return;
+  }
   if (event.key === "Enter" && selected.value != null && event.target === surface.value) {
     event.preventDefault();
     choose(selected.value);
@@ -127,10 +135,14 @@ function navigate(event: KeyboardEvent) {
       :class="{ 'wheel-project-selected': selected === index }"
       :style="{ left: sector.x, top: sector.y }"
       :title="sector.name"
+      :aria-keyshortcuts="String(index + 1)"
       @focus="keyboardSelection = index"
       @click="choose(index)"
     >
-      <span class="wheel-project-name">{{ sector.name }}</span>
+      <span class="wheel-project-label">
+        <kbd class="wheel-shortcut" aria-hidden="true">{{ index + 1 }}</kbd>
+        <span class="wheel-project-name">{{ sector.name }}</span>
+      </span>
       <span class="wheel-count">{{ sector.count }} {{ sector.overflow ? "projects" : "windows" }}</span>
     </button>
   </main>
@@ -146,6 +158,7 @@ html.taskbar-wheel-window, html.taskbar-wheel-window body, html.taskbar-wheel-wi
 
 <style scoped>
 .wheel-surface {
+  --wheel-text: #f1f7ee;
   position: fixed;
   inset: var(--wheel-inset);
   border: 1px solid #8cb19a80;
@@ -154,7 +167,7 @@ html.taskbar-wheel-window, html.taskbar-wheel-window body, html.taskbar-wheel-wi
   container-type: size;
   background: radial-gradient(circle at 42% 37%, #365e49f5, #20392ef8 54%, #142820 100%);
   box-shadow: 0 8px 21px #0b1b15a6, 0 0 18px #a4c6ad38, inset 0 0 18px #b0d2b421;
-  color: #f1f7ee;
+  color: var(--wheel-text);
   outline: none;
 }
 
@@ -224,7 +237,7 @@ html.taskbar-wheel-window, html.taskbar-wheel-window body, html.taskbar-wheel-wi
   border: 1px solid transparent;
   border-radius: 0.5rem;
   background: transparent;
-  color: inherit;
+  color: var(--wheel-text);
   text-align: center;
   line-height: 1.2;
 }
@@ -232,8 +245,26 @@ html.taskbar-wheel-window, html.taskbar-wheel-window body, html.taskbar-wheel-wi
 .wheel-project:is(:hover, :focus-visible, .wheel-project-selected) {
   border-color: #d5eb9eb0;
   background: #294838;
+  color: var(--wheel-text);
   box-shadow: 0 0 16px #b9dc8840;
   outline-color: #eaf2eb;
+}
+
+.wheel-project-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.wheel-shortcut {
+  flex: none;
+  min-width: 1rem;
+  padding: 0.1rem 0.2rem;
+  border: 1px solid #a4c6ad80;
+  border-radius: 0.25rem;
+  color: inherit;
+  font: 600 0.6875rem/1.1 var(--font-code);
 }
 
 .wheel-project-name {

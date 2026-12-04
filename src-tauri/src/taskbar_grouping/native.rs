@@ -3,6 +3,7 @@
 use std::io;
 use std::mem::ManuallyDrop;
 use std::path::Path;
+use std::ptr::null_mut;
 
 use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
@@ -14,13 +15,18 @@ use windows::Win32::System::Variant::{VT_EMPTY, VT_LPWSTR};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows_core::PWSTR;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_NO_MORE_FILES, FILETIME, HWND, INVALID_HANDLE_VALUE, LPARAM,
+    CloseHandle, ERROR_NO_MORE_FILES, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM,
+};
+use windows_sys::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+    TOKEN_QUERY, TokenIntegrityLevel,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetShellWindow, GetWindow,
@@ -32,9 +38,49 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub(super) struct WindowIdentity {
     handle: usize,
-    process_id: u32,
+    pub(super) process_id: u32,
     thread_id: u32,
     process_started: u64,
+}
+
+pub(super) fn process_integrity(pid: u32) -> Option<u32> {
+    if pid == std::process::id() {
+        return token_integrity(unsafe { GetCurrentProcess() });
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let level = token_integrity(process);
+    unsafe { CloseHandle(process) };
+    level
+}
+
+fn token_integrity(process: HANDLE) -> Option<u32> {
+    let mut token = null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    let mut buffer = [0usize; 16];
+    let mut used = 0;
+    let ok = unsafe {
+        GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            buffer.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buffer) as u32,
+            &mut used,
+        )
+    } != 0;
+    let level = ok.then(|| unsafe {
+        let sid = (*(buffer.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()))
+            .Label
+            .Sid;
+        let last = *GetSidSubAuthorityCount(sid) - 1;
+        *GetSidSubAuthority(sid, u32::from(last))
+    });
+    unsafe { CloseHandle(token) };
+    level
 }
 
 // Initialize COM on the thread doing the Shell calls. A caller that already
@@ -314,17 +360,9 @@ mod tests {
     // property without changing any running application's taskbar buttons.
     struct Window(HWND);
 
-    impl Drop for Window {
-        fn drop(&mut self) {
-            unsafe { DestroyWindow(self.0) };
-        }
-    }
-
-    #[test]
-    fn restore_all_recovers_a_previous_writers_group() -> anyhow::Result<()> {
-        with_com(|| {
-            let directory = tempfile::tempdir()?;
-            let fixture = Window(unsafe {
+    impl Window {
+        fn fixture() -> Self {
+            Self(unsafe {
                 CreateWindowExW(
                     0,
                     w!("STATIC"),
@@ -339,7 +377,21 @@ mod tests {
                     null_mut(),
                     null(),
                 )
-            });
+            })
+        }
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    #[test]
+    fn restore_all_recovers_a_previous_writers_group() -> anyhow::Result<()> {
+        with_com(|| {
+            let directory = tempfile::tempdir()?;
+            let fixture = Window::fixture();
             let window = identity(fixture.0)?.expect("disposable window");
             let original = window.read_app_id()?;
             let activation = Uuid::new_v4();
@@ -384,6 +436,54 @@ mod tests {
             reset_missing_identity(window, directory.path(), &HashSet::new())?;
             assert_eq!(window.read_app_id()?, Some(app_id));
             window.write_app_id(original.as_deref())?;
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn recovery_includes_windows_added_to_an_active_group() -> anyhow::Result<()> {
+        with_com(|| {
+            let directory = tempfile::tempdir()?;
+            let first_fixture = Window::fixture();
+            let added_fixture = Window::fixture();
+            let first = identity(first_fixture.0)?.expect("first disposable window");
+            let added = identity(added_fixture.0)?.expect("added disposable window");
+            let first_original = first.read_app_id()?;
+            let added_original: Vec<_> = "Example.OriginalApp".encode_utf16().collect();
+            added.write_app_id(Some(&added_original))?;
+            let activation = Uuid::new_v4();
+            let mut plan = RecoveryPlan {
+                group_app_id: activation_app_id(activation),
+                members: vec![Member {
+                    window: first,
+                    original: first_original.clone(),
+                }],
+            };
+            let journal = RecoveryJournal::write(directory.path(), activation, &plan)?;
+            first.write_app_id(Some(&plan.group_app_id))?;
+            journal.update_members(&plan)?;
+            plan.members.push(Member {
+                window: added,
+                original: Some(added_original.clone()),
+            });
+            journal.update_members(&plan)?;
+            added.write_app_id(Some(&plan.group_app_id))?;
+
+            let restarted = TaskbarState::default();
+            restarted.restore(None, directory.path(), None)?;
+            assert_eq!(
+                first.read_app_id()?.as_deref(),
+                Some(plan.group_app_id.as_slice())
+            );
+            assert_eq!(
+                added.read_app_id()?.as_deref(),
+                Some(plan.group_app_id.as_slice())
+            );
+            drop(journal);
+            restarted.restore(None, directory.path(), None)?;
+            assert_eq!(first.read_app_id()?, first_original);
+            assert_eq!(added.read_app_id()?, Some(added_original));
+            assert_eq!(directory.path().read_dir()?.count(), 0);
             Ok(())
         })
     }
