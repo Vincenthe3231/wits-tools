@@ -29,6 +29,7 @@ export const taskbarGrouping = {
   restoreGroup: (groupId: string) =>
     invoke<void>("taskbar_restore_group", { groupId }),
   restoreAll: () => invoke<void>("taskbar_restore_all"),
+  wheelSetting: (enabled?: boolean) => invoke<boolean>("taskbar_wheel_setting", { enabled }),
   // A Windows close may hide the editor, while Quit always restores and exits.
   finishClose: (quit: boolean) => invoke<void>("taskbar_finish_close", { quit }),
 };

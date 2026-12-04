@@ -36,6 +36,17 @@ pub fn run() {
         taskbar_grouping::taskbar_restore_group,
         taskbar_grouping::taskbar_restore_all,
         taskbar_grouping::taskbar_finish_close,
+        taskbar_grouping::wheel::taskbar_wheel_setting,
+    ];
+    #[cfg(windows)]
+    let wheel_handle: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        taskbar_grouping::taskbar_list_windows,
+        taskbar_grouping::taskbar_list_projects,
+        taskbar_grouping::taskbar_activate_member,
+        taskbar_grouping::wheel::taskbar_wheel_ready,
+        taskbar_grouping::wheel::taskbar_wheel_cancel,
+        taskbar_grouping::wheel::taskbar_wheel_choose,
+        taskbar_grouping::wheel::taskbar_wheel_dismiss,
     ];
     let handle: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         markdown_editor::commands::editor_open,
@@ -88,7 +99,9 @@ pub fn run() {
     let builder = tauri::Builder::default();
     // Keep active taskbar groups tied to the native process.
     #[cfg(windows)]
-    let builder = builder.manage(taskbar_grouping::TaskbarState::default());
+    let builder = builder
+        .manage(taskbar_grouping::TaskbarState::default())
+        .manage(taskbar_grouping::wheel::WheelState::default());
     builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -103,6 +116,7 @@ pub fn run() {
             {
                 taskbar_grouping::recover_on_startup(app.handle().clone());
                 taskbar_grouping::install_tray(app.handle());
+                taskbar_grouping::wheel::init(app.handle());
                 taskbar_grouping::monitor_membership(app.handle().clone());
             }
             Ok(())
@@ -111,6 +125,10 @@ pub fn run() {
         .invoke_handler(move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
             if invoke.message.webview().label() == browser::LABEL {
                 return browser_toolbar(invoke);
+            }
+            #[cfg(windows)]
+            if invoke.message.webview().label() == taskbar_grouping::wheel::LABEL {
+                return wheel_handle(invoke);
             }
             if invoke.message.webview().label() != "main" {
                 invoke
@@ -131,6 +149,7 @@ pub fn run() {
                 | "taskbar_activate_member"
                 | "taskbar_restore_group"
                 | "taskbar_restore_all"
+                | "taskbar_wheel_setting"
                 | "taskbar_finish_close" => taskbar_handle(invoke),
                 _ => handle(invoke),
             }

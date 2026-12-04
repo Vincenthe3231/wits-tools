@@ -1,12 +1,15 @@
 <!-- Lists live project members and lets the user bring one window forward. -->
 <script setup lang="ts">
-import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
 
 import { taskbarGrouping, type TaskbarProject, type TaskbarWindow } from "../../api/taskbar-grouping";
 import { useTaskbarWindowPicker } from "../../composables/use-taskbar-window-picker";
+import AppScrollArea from "../ui/AppScrollArea.vue";
 
+const props = defineProps<{ desktop?: boolean }>();
+const emit = defineEmits<{ dismissed: [] }>();
 const { request, openPicker, closePicker } = useTaskbarWindowPicker();
 const busy = ref(false);
 const loading = ref(true);
@@ -17,14 +20,19 @@ const projects = shallowRef<TaskbarProject[]>([]);
 const heading = ref<HTMLElement>();
 const list = ref<HTMLElement>();
 const headingId = useId();
+const overflowGroup = ref<string>();
+const activeGroup = computed(() => request.value?.groupId ?? overflowGroup.value);
+const inOverflow = computed(() => !!request.value?.overflow?.length && !activeGroup.value);
 let restoreFocus: HTMLElement | undefined;
 
 const groups = computed(() => {
   const names = new Map(projects.value.map((project) => [project.id, project.name]));
   const byGroup = new Map<string, TaskbarWindow[]>();
+  const overflow = request.value?.overflow;
   for (const window of windows.value) {
     if (!window.grouped || !window.groupId) continue;
-    if (request.value?.groupId && request.value.groupId !== window.groupId) continue;
+    if (activeGroup.value && activeGroup.value !== window.groupId) continue;
+    if (overflow?.length && !overflow.includes(window.groupId)) continue;
     const members = byGroup.get(window.groupId) ?? [];
     members.push(window);
     byGroup.set(window.groupId, members);
@@ -39,27 +47,43 @@ const groups = computed(() => {
     .sort((left, right) => left.name.localeCompare(right.name));
 });
 const title = computed(() =>
-  projects.value.find((project) => project.id === request.value?.groupId)?.name ?? "Switch project windows",
+  projects.value.find((project) => project.id === activeGroup.value)?.name
+    ?? (inOverflow.value ? "More projects" : "Switch project windows"),
 );
 
 let disposed = false;
 let unlisten: (() => void) | undefined;
 onMounted(async () => {
-  unlisten = await listen("taskbar-pick-windows", () => openPicker()).catch(() => undefined);
+  const host = getCurrentWebviewWindow();
+  const listener = props.desktop
+    ? host.listen<{ groupId: string | null; overflow: string[] }>("taskbar-wheel-pick-windows", ({ payload }) =>
+      openPicker(payload.groupId ?? undefined, undefined, payload.overflow))
+    : host.listen("taskbar-tray-pick-windows", () => openPicker());
+  unlisten = await listener.catch(() => undefined);
   if (disposed) unlisten?.();
+  else if (props.desktop) window.addEventListener("blur", dismissOnBlur);
 });
 onScopeDispose(() => {
   disposed = true;
   unlisten?.();
+  window.removeEventListener("blur", dismissOnBlur);
 });
+
+function dismissOnBlur() {
+  if (request.value && !busy.value) closePicker();
+}
 
 function memberButtons() {
   return Array.from(list.value?.querySelectorAll<HTMLButtonElement>("[data-taskbar-member]") ?? []);
 }
 
-watch(request, (opened, _previous, onCleanup) => {
-  if (!opened) return;
+watch(request, (opened, previous, onCleanup) => {
+  if (!opened) {
+    if (previous && props.desktop) emit("dismissed");
+    return;
+  }
   restoreFocus = opened.returnFocus;
+  overflowGroup.value = undefined;
   loading.value = true;
   loadError.value = false;
   busy.value = false;
@@ -122,6 +146,13 @@ function navigate(event: KeyboardEvent) {
   buttons[target]?.focus();
 }
 
+async function chooseOverflowProject(id?: string) {
+  overflowGroup.value = id;
+  activationError.value = "";
+  await nextTick();
+  (memberButtons()[0] ?? heading.value)?.focus();
+}
+
 async function activate(groupId: string, windowId: string) {
   const opened = request.value;
   if (!opened || busy.value) return;
@@ -147,9 +178,10 @@ async function activate(groupId: string, windowId: string) {
 <template>
   <DialogRoot :open="!!request" @update:open="(open) => { if (!open) closePicker(); }">
     <DialogPortal>
-      <DialogOverlay class="taskbar-member-overlay" />
+      <DialogOverlay v-if="!desktop" class="taskbar-member-overlay" />
       <DialogContent
         class="taskbar-member-dialog"
+        :class="{ 'taskbar-member-desktop': desktop }"
         @open-auto-focus.prevent="heading?.focus()"
         @close-auto-focus.prevent="restoreFocus?.focus()"
       >
@@ -159,38 +191,53 @@ async function activate(groupId: string, windowId: string) {
               <h2 ref="heading" tabindex="-1" class="font-semibold">{{ title }}</h2>
             </DialogTitle>
             <DialogDescription class="tool-card-description">
-              Choose a window to bring forward.
+              {{ inOverflow ? "Choose a project." : "Choose a window to bring forward." }}
             </DialogDescription>
           </div>
           <DialogClose as-child><button type="button">Close</button></DialogClose>
         </header>
-        <p v-if="activationError" class="taskbar-member-error" role="alert">{{ activationError }}</p>
-        <p v-if="loading" class="tool-card-description" role="status">Looking for project windows…</p>
-        <p v-else-if="loadError" class="taskbar-member-error" role="alert">Could not read project windows. Retrying…</p>
-        <div v-show="groups.length" ref="list" class="taskbar-member-list" @keydown="navigate">
-          <section v-for="group in groups" :key="group.id" :aria-labelledby="`${headingId}-${group.id}`">
-            <h3 :id="`${headingId}-${group.id}`" class="taskbar-member-group font-semibold">
-              <template v-if="!request?.groupId">{{ group.name }} · </template>
-              {{ group.members.length }} open windows
-            </h3>
-            <ul>
-              <li v-for="member in group.members" :key="member.id">
-                <button
-                  type="button"
-                  data-taskbar-member
-                  :aria-disabled="busy || undefined"
-                  @click="activate(group.id, member.id)"
-                >
-                  <span class="font-medium">{{ member.title }}</span>
-                  <span v-if="member.appName" class="tool-card-description">{{ member.appName }}</span>
-                </button>
-              </li>
-            </ul>
-          </section>
-        </div>
-        <p v-if="!loading && !loadError && !groups.length" class="tool-card-description" role="status">
-          No projects with two or more open windows.
-        </p>
+        <AppScrollArea class="taskbar-member-scroll">
+          <div class="taskbar-member-body">
+            <p v-if="activationError" class="taskbar-member-error" role="alert">{{ activationError }}</p>
+            <div v-if="overflowGroup">
+              <button type="button" @click="chooseOverflowProject()">Back to projects</button>
+            </div>
+            <p v-if="loading" class="tool-card-description" role="status">Looking for project windows…</p>
+            <p v-else-if="loadError" class="taskbar-member-error" role="alert">Could not read project windows. Retrying…</p>
+            <div v-show="groups.length" ref="list" class="taskbar-member-list" @keydown="navigate">
+              <ul v-if="inOverflow">
+                <li v-for="group in groups" :key="group.id">
+                  <button type="button" data-taskbar-member @click="chooseOverflowProject(group.id)">
+                    <span class="font-medium">{{ group.name }}</span>
+                    <span class="tool-card-description">{{ group.members.length }} open windows</span>
+                  </button>
+                </li>
+              </ul>
+              <section v-for="group in inOverflow ? [] : groups" :key="group.id" :aria-labelledby="`${headingId}-${group.id}`">
+                <h3 :id="`${headingId}-${group.id}`" class="taskbar-member-group font-semibold">
+                  <template v-if="!activeGroup">{{ group.name }} · </template>
+                  {{ group.members.length }} open windows
+                </h3>
+                <ul>
+                  <li v-for="member in group.members" :key="member.id">
+                    <button
+                      type="button"
+                      data-taskbar-member
+                      :aria-disabled="busy || undefined"
+                      @click="activate(group.id, member.id)"
+                    >
+                      <span class="font-medium">{{ member.title }}</span>
+                      <span v-if="member.appName" class="tool-card-description">{{ member.appName }}</span>
+                    </button>
+                  </li>
+                </ul>
+              </section>
+            </div>
+            <p v-if="!loading && !loadError && !groups.length" class="tool-card-description" role="status">
+              No projects with two or more open windows.
+            </p>
+          </div>
+        </AppScrollArea>
       </DialogContent>
     </DialogPortal>
   </DialogRoot>
@@ -209,11 +256,11 @@ async function activate(groupId: string, windowId: string) {
   inset: 50% auto auto 50%;
   z-index: 71;
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   gap: 1rem;
   transform: translate(-50%, -50%);
   width: min(30rem, calc(100% - 2rem));
   max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
   border: 1px solid var(--surface-selected);
   border-radius: 1rem;
   padding: 1rem;
@@ -222,11 +269,41 @@ async function activate(groupId: string, windowId: string) {
   box-shadow: 0 1.25rem 5rem rgb(0 0 0 / 0.22);
 }
 
+.taskbar-member-desktop {
+  width: calc(100% - 2.75rem);
+  max-height: calc(100dvh - 2.75rem);
+  border-color: #658578;
+  background: #17211d;
+  color: #eaf2eb;
+  color-scheme: dark;
+  --text-primary: #eaf2eb;
+  --text-muted: #b5c6bb;
+  --surface-toolbar: #202e28;
+  --surface-selected: #344a3f;
+  --accent-strong: #a9d3ba;
+  box-shadow: 0 10px 22px #091b15a6, 0 5px 22px #a4c6ad26;
+}
+
 .taskbar-member-header {
   display: flex;
   align-items: start;
   justify-content: space-between;
   gap: 1rem;
+}
+
+.taskbar-member-scroll {
+  min-height: 0;
+}
+
+.taskbar-member-scroll :deep(.app-scroll-viewport) {
+  height: 100%;
+}
+
+/* Keep the scrollbar and keyboard focus outlines clear of the window rows. */
+.taskbar-member-body {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.25rem 0.875rem 0.25rem 0.25rem;
 }
 
 .taskbar-member-header h2 {

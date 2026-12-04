@@ -9,8 +9,8 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(({ command, isPreview }) => ({
-  // Expose the component inspector only in development sessions.
-  plugins: [vue(), tailwindcss(), command === "serve" && !isPreview && vueDevTools()],
+  // Attach the inspector to the workspace, away from transparent desktop overlays.
+  plugins: [vue(), tailwindcss(), command === "serve" && !isPreview && vueDevTools({ appendTo: "/src/routes/index.ts" })],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

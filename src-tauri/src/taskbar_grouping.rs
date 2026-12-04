@@ -4,6 +4,7 @@ mod native;
 mod projects;
 mod recovery;
 mod tray;
+pub(crate) mod wheel;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -84,6 +85,30 @@ pub(crate) fn recovery_worker_exit_code() -> Option<i32> {
 }
 
 impl TaskbarState {
+    fn wheel_counts(&self) -> Result<HashMap<Uuid, usize>> {
+        let groups = self
+            .groups
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        Ok(groups
+            .iter()
+            .filter_map(|(&id, group)| {
+                let Group::Grouped(group) = group else {
+                    return None;
+                };
+                let count = group
+                    .plan
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        member.window.is_current().unwrap_or(false) && member.window.is_selectable()
+                    })
+                    .count();
+                (count >= 2).then_some((id, count))
+            })
+            .collect())
+    }
+
     // The exit gate prevents a queued grouping command from applying after
     // shutdown restoration, even if it started before Quit was clicked.
     fn begin_exit(&self) -> bool {
@@ -533,6 +558,7 @@ pub(crate) fn monitor_membership(app: AppHandle) {
             let handle = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 handle.state::<TaskbarState>().reconcile();
+                let _ = wheel::refresh(&handle);
             })
             .await;
         }

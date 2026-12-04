@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 use super::{RECOVERY_DIRECTORY, TaskbarState, restore_all_with_fallback};
@@ -42,9 +42,7 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => reopen(app),
             PICK_WINDOWS => {
-                let result = show_workspace(app)
-                    .and_then(|()| Ok(app.emit_to("main", "taskbar-pick-windows", ())?));
-                if result.is_err() {
+                if show_picker(app).is_err() {
                     show_error(app, "Could not open the project window picker.");
                 }
             }
@@ -68,6 +66,16 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    Ok(())
+}
+
+fn show_picker(app: &AppHandle) -> Result<()> {
+    show_workspace(app)?;
+    app.emit_to(
+        EventTarget::webview_window("main"),
+        "taskbar-tray-pick-windows",
+        (),
+    )?;
     Ok(())
 }
 

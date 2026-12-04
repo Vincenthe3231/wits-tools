@@ -3,6 +3,7 @@
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef } from "vue";
 
 import { supportsTaskbarGrouping, taskbarGrouping, type TaskbarProject, type TaskbarWindow } from "../../api/taskbar-grouping";
+import AppSwitch from "../../components/ui/AppSwitch.vue";
 import Card from "../../components/ui/Card.vue";
 import CardContent from "../../components/ui/CardContent.vue";
 import CardHeader from "../../components/ui/CardHeader.vue";
@@ -30,6 +31,9 @@ const selectedIds = ref<string[]>([]);
 const pending = ref<"refresh" | "create" | "group" | "restore" | null>(null);
 const refreshError = ref(false);
 const projectRefreshError = ref(false);
+const wheelEnabled = ref(false);
+const wheelBusy = ref(false);
+const wheelError = ref("");
 const nameError = ref("");
 const actionError = ref<{ action: "group" | "restore"; message: string }>();
 let visible = false;
@@ -122,10 +126,24 @@ async function refresh() {
   pending.value = null;
 }
 
+async function updateWheel(enabled?: boolean) {
+  if (wheelBusy.value) return;
+  wheelBusy.value = true;
+  wheelError.value = "";
+  try {
+    wheelEnabled.value = await taskbarGrouping.wheelSetting(enabled);
+  } catch {
+    wheelError.value = "Could not update the project wheel setting.";
+  } finally {
+    wheelBusy.value = false;
+  }
+}
+
 onActivated(() => {
   visible = true;
   if (!supported) return;
   void refresh();
+  void updateWheel();
   liveRefresh = setInterval(() => { void readLiveWindows(); }, 500);
 });
 onDeactivated(() => {
@@ -243,6 +261,22 @@ function restore(groupId?: string) {
         <p v-if="!supported" class="tool-card-description">
           Open WITS Tools on Windows to manage taskbar groups.
         </p>
+        <ToolFieldCard
+          v-else
+          title="Project wheel"
+          description="Hold the right mouse button still for a quarter second, then point to a project and release."
+        >
+          <AppSwitch
+            label="Enable desktop gesture"
+            :model-value="wheelEnabled"
+            :disabled="wheelBusy"
+            :aria-describedby="wheelError ? 'taskbar-wheel-setting-error' : undefined"
+            @update:model-value="updateWheel"
+          />
+          <p v-if="wheelError" id="taskbar-wheel-setting-error" class="taskbar-error" role="alert">
+            {{ wheelError }}
+          </p>
+        </ToolFieldCard>
         <p
           v-if="actionError?.action === 'restore'"
           role="alert"
