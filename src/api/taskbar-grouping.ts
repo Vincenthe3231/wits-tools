@@ -1,5 +1,5 @@
 /** Defines the native taskbar group operations available to the Windows workspace. */
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 
 // Treat the window ID as opaque and obtain it from the current window list.
 export type TaskbarWindow = {
@@ -7,13 +7,26 @@ export type TaskbarWindow = {
   title: string;
   appName: string | null;
   groupId: string | null;
+  grouped: boolean;
 };
+
+// Saved project IDs survive across application sessions and window changes.
+export type TaskbarProject = { id: string; name: string; active: boolean };
+
+// Keep the editor and close handler on the same Windows capability check.
+export function supportsTaskbarGrouping() {
+  return isTauri() && /Windows/i.test(navigator.userAgent);
+}
 
 export const taskbarGrouping = {
   listWindows: () => invoke<TaskbarWindow[]>("taskbar_list_windows"),
-  applyGroup: (windowIds: string[]) =>
-    invoke<string>("taskbar_apply_group", { windowIds }),
+  listProjects: () => invoke<TaskbarProject[]>("taskbar_list_projects"),
+  createProject: (name: string) => invoke<string>("taskbar_create_project", { name }),
+  applyGroup: (windowIds: string[], projectId?: string) =>
+    invoke<string>("taskbar_apply_group", { windowIds, projectId }),
   restoreGroup: (groupId: string) =>
     invoke<void>("taskbar_restore_group", { groupId }),
   restoreAll: () => invoke<void>("taskbar_restore_all"),
+  // A Windows close may hide the editor, while Quit always restores and exits.
+  finishClose: (quit: boolean) => invoke<void>("taskbar_finish_close", { quit }),
 };

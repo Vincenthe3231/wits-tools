@@ -213,3 +213,75 @@ pub(super) fn list() -> io::Result<Vec<(WindowIdentity, String)>> {
         })
         .collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ptr::{null, null_mut};
+
+    use uuid::Uuid;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+    use windows_sys::w;
+
+    use super::super::TaskbarState;
+    use super::super::recovery::{Member, RecoveryJournal, RecoveryPlan, activation_app_id};
+    use super::{HWND, identity, with_com};
+
+    // A disposable native window lets the test verify the actual Shell
+    // property without changing any running application's taskbar buttons.
+    struct Window(HWND);
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    #[test]
+    fn restore_all_recovers_a_previous_writers_group() -> anyhow::Result<()> {
+        with_com(|| {
+            let directory = tempfile::tempdir()?;
+            let fixture = Window(unsafe {
+                CreateWindowExW(
+                    0,
+                    w!("STATIC"),
+                    w!("WITS recovery test"),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                    null(),
+                )
+            });
+            let window = identity(fixture.0)?.expect("disposable window");
+            let original = window.read_app_id()?;
+            let activation = Uuid::new_v4();
+            let plan = RecoveryPlan {
+                group_app_id: activation_app_id(activation),
+                members: vec![Member {
+                    window,
+                    original: original.clone(),
+                }],
+            };
+            let journal = RecoveryJournal::write(directory.path(), activation, &plan)?;
+            window.write_app_id(Some(&plan.group_app_id))?;
+
+            // A fresh process cannot restore a live writer's group. Once the
+            // writer's lock disappears, the same request must recover it.
+            let restarted = TaskbarState::default();
+            restarted.restore(None, directory.path())?;
+            assert_eq!(
+                window.read_app_id()?.as_deref(),
+                Some(plan.group_app_id.as_slice())
+            );
+            drop(journal);
+            restarted.restore(None, directory.path())?;
+            assert_eq!(window.read_app_id()?, original);
+            assert_eq!(directory.path().read_dir()?.count(), 0);
+            Ok(())
+        })
+    }
+}

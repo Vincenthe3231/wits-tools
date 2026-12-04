@@ -29,9 +29,12 @@ pub fn run() {
     #[cfg(windows)]
     let taskbar_handle: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         taskbar_grouping::taskbar_list_windows,
+        taskbar_grouping::taskbar_list_projects,
+        taskbar_grouping::taskbar_create_project,
         taskbar_grouping::taskbar_apply_group,
         taskbar_grouping::taskbar_restore_group,
         taskbar_grouping::taskbar_restore_all,
+        taskbar_grouping::taskbar_finish_close,
     ];
     let handle: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         markdown_editor::commands::editor_open,
@@ -94,6 +97,13 @@ pub fn run() {
         .manage(vault::VaultState::new(vault::Launch::detect()))
         .setup(|app| {
             browser::recover(app.handle());
+            // Apply member-close transitions even when the editor is elsewhere.
+            #[cfg(windows)]
+            {
+                taskbar_grouping::recover_on_startup(app.handle().clone());
+                taskbar_grouping::install_tray(app.handle());
+                taskbar_grouping::monitor_membership(app.handle().clone());
+            }
             Ok(())
         })
         // Only the workspace can invoke commands. Remote capture windows have no app IPC.
@@ -114,9 +124,12 @@ pub fn run() {
                 | "browser_finish_close" => browser_handle(invoke),
                 #[cfg(windows)]
                 "taskbar_list_windows"
+                | "taskbar_list_projects"
+                | "taskbar_create_project"
                 | "taskbar_apply_group"
                 | "taskbar_restore_group"
-                | "taskbar_restore_all" => taskbar_handle(invoke),
+                | "taskbar_restore_all"
+                | "taskbar_finish_close" => taskbar_handle(invoke),
                 _ => handle(invoke),
             }
         })

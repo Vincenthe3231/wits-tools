@@ -1,12 +1,12 @@
-<!-- Lets users select specific Windows taskbar windows and restore active groups. -->
+<!-- Lets users save named projects, choose their windows, and restore active groups. -->
 <script setup lang="ts">
-import { isTauri } from "@tauri-apps/api/core";
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef } from "vue";
 
-import { taskbarGrouping, type TaskbarWindow } from "../../api/taskbar-grouping";
+import { supportsTaskbarGrouping, taskbarGrouping, type TaskbarProject, type TaskbarWindow } from "../../api/taskbar-grouping";
 import Card from "../../components/ui/Card.vue";
 import CardContent from "../../components/ui/CardContent.vue";
 import CardHeader from "../../components/ui/CardHeader.vue";
+import ToolFieldCard from "../../components/ui/ToolFieldCard.vue";
 import WorkspaceIcon from "../../components/ui/WorkspaceIcon.vue";
 import { useActiveToolCard } from "../../composables/use-active-tool-card";
 import { notify } from "../../composables/use-notifications";
@@ -14,38 +14,65 @@ import { notify } from "../../composables/use-notifications";
 // Keep the draft selection on navigation. Refresh native assignments when
 // the page is opened again so restoration controls reflect the current windows.
 defineOptions({ name: "TaskbarGroupingPage" });
-const supported = isTauri() && /Windows/i.test(navigator.userAgent);
+const supported = supportsTaskbarGrouping();
 const workspace = ref<HTMLElement>();
 useActiveToolCard(workspace);
 
 const availableHeading = ref<HTMLHeadingElement>();
 const groupedHeading = ref<HTMLHeadingElement>();
+const projects = shallowRef<TaskbarProject[]>([]);
 const windows = shallowRef<TaskbarWindow[]>([]);
+const projectName = ref("");
+const selectedProjectId = ref<string>();
 const selectedIds = ref<string[]>([]);
-const pending = ref<"refresh" | "group" | "restore" | null>(null);
+const pending = ref<"refresh" | "create" | "group" | "restore" | null>(null);
 const refreshError = ref(false);
-const actionError = ref("");
+const projectRefreshError = ref(false);
+const nameError = ref("");
+const actionError = ref<{ action: "group" | "restore"; message: string }>();
 let visible = false;
+let liveRefresh: ReturnType<typeof setInterval> | undefined;
+let liveReadPending = false;
+let windowsRead = 0;
+let projectsRead = 0;
 
 // Already grouped windows stay visible in their current group and cannot be
 // selected for a second one. Sort by title to keep refreshes predictable.
 const availableWindows = computed(() => windows.value.filter((window) => !window.groupId));
-const activeGroups = computed(() => {
-  const groups = new Map<string, TaskbarWindow[]>();
+
+// Include saved projects even when there are no live members. Retain restore
+// controls for anonymous groups that may have been created through older callers.
+const projectGroups = computed(() => {
+  const groups = new Map(projects.value.map((project) =>
+    [project.id, { ...project, members: [] as TaskbarWindow[] }]
+  ));
   for (const window of windows.value) {
     if (!window.groupId) continue;
-    const members = groups.get(window.groupId) ?? [];
-    members.push(window);
-    groups.set(window.groupId, members);
+    const group = groups.get(window.groupId) ?? {
+      id: window.groupId,
+      name: "Untitled group",
+      active: window.grouped,
+      members: [],
+    };
+    group.members.push(window);
+    group.active ||= window.grouped;
+    groups.set(group.id, group);
   }
-  return Array.from(groups, ([id, members]) => ({ id, members }));
+  return Array.from(groups.values());
 });
+const selectedProject = computed(() => projectGroups.value.find((project) =>
+  project.id === selectedProjectId.value && !project.active
+));
+const requiredWindows = computed(() => selectedProject.value?.members.length === 1 ? 1 : 2);
 
 // Keep selections that still exist after a refresh. Leave the last view
 // visible on failure, but gate grouping until the window list is current.
 async function loadWindows() {
+  const request = ++windowsRead;
   try {
-    windows.value = (await taskbarGrouping.listWindows()).sort(
+    const snapshot = await taskbarGrouping.listWindows();
+    if (request !== windowsRead) return;
+    windows.value = snapshot.sort(
       (left, right) => left.title.localeCompare(right.title)
         || (left.appName ?? "").localeCompare(right.appName ?? ""),
     );
@@ -53,7 +80,35 @@ async function loadWindows() {
     selectedIds.value = selectedIds.value.filter((id) => availableIds.has(id));
     refreshError.value = false;
   } catch {
-    refreshError.value = true;
+    if (request === windowsRead) refreshError.value = true;
+  }
+}
+
+// Load project names and live windows independently so a storage failure
+// leaves the native restoration controls usable.
+async function loadProjects() {
+  const request = ++projectsRead;
+  try {
+    const snapshot = await taskbarGrouping.listProjects();
+    if (request !== projectsRead) return;
+    projects.value = snapshot.sort(
+      (left, right) => left.name.localeCompare(right.name),
+    );
+    projectRefreshError.value = false;
+  } catch {
+    if (request === projectsRead) projectRefreshError.value = true;
+  }
+}
+
+// Background reads leave the controls interactive. Mutations invalidate
+// outstanding reads and fetch a fresh snapshot of the committed state.
+async function readLiveWindows() {
+  if (pending.value || liveReadPending || document.hidden) return;
+  liveReadPending = true;
+  try {
+    await Promise.all([loadWindows(), loadProjects()]);
+  } finally {
+    liveReadPending = false;
   }
 }
 
@@ -61,15 +116,20 @@ async function loadWindows() {
 async function refresh() {
   if (!supported || pending.value) return;
   pending.value = "refresh";
-  await loadWindows();
+  await Promise.all([loadWindows(), loadProjects()]);
   pending.value = null;
 }
 
 onActivated(() => {
   visible = true;
+  if (!supported) return;
   void refresh();
+  liveRefresh = setInterval(() => { void readLiveWindows(); }, 500);
 });
-onDeactivated(() => { visible = false; });
+onDeactivated(() => {
+  visible = false;
+  clearInterval(liveRefresh);
+});
 
 // Move focus only after a successful change whose controls may have disappeared.
 async function changeGroups(
@@ -80,16 +140,27 @@ async function changeGroups(
 ) {
   if (!supported || pending.value) return;
   pending.value = action;
-  actionError.value = "";
+  windowsRead++;
+  projectsRead++;
+  actionError.value = undefined;
   let changed = false;
   try {
     await operation();
     changed = true;
     notify({ severity: "success", title: success });
-  } catch {
-    actionError.value = failure;
+  } catch (error) {
+    // A legacy override can outlast its recovery record. Keep the selection
+    // intact and explain how to recover without guessing the original ID.
+    const orphanPrefix = "orphaned_taskbar_window:";
+    let message = failure;
+    if (action === "group" && typeof error === "string" && error.startsWith(orphanPrefix)) {
+      const blocked = availableWindows.value.find((window) => window.id === error.slice(orphanPrefix.length));
+      const name = blocked ? `“${blocked.title}”` : "A selected window";
+      message = `${name} is still grouped from an earlier run. Use Restore all taskbar buttons. If it stays grouped, save your work and reopen that window, or uncheck it.`;
+    }
+    actionError.value = { action, message };
   }
-  await loadWindows();
+  await Promise.all([loadWindows(), loadProjects()]);
   pending.value = null;
   await nextTick();
   if (changed && visible) {
@@ -97,17 +168,50 @@ async function changeGroups(
   }
 }
 
+// A window draft belongs to the currently chosen project. Switching projects
+// clears the previous choices so they cannot be applied to the wrong group.
+function chooseProject(id: string) {
+  if (selectedProjectId.value !== id) selectedIds.value = [];
+  selectedProjectId.value = id;
+  availableHeading.value?.focus();
+}
+
+// Save the project before asking for windows, so an empty project can be reused.
+async function createProject() {
+  if (!supported || pending.value || projectRefreshError.value || !projectName.value.trim()) return;
+  pending.value = "create";
+  projectsRead++;
+  nameError.value = "";
+  let createdId: string | undefined;
+  try {
+    createdId = await taskbarGrouping.createProject(projectName.value);
+    projectName.value = "";
+    await loadProjects();
+    notify({ severity: "success", title: "Project saved" });
+  } catch (error) {
+    nameError.value = error === "duplicate_project_name"
+      ? "A project with this name already exists."
+      : error === "invalid_project_name"
+        ? "Enter a project name between 1 and 80 characters."
+        : "Could not save the project. Try again.";
+  } finally {
+    pending.value = null;
+  }
+  if (createdId && visible) chooseProject(createdId);
+}
+
 // The backend revalidates the chosen windows before changing their taskbar IDs.
 function groupSelected() {
-  if (refreshError.value || selectedIds.value.length < 2) return;
+  const project = selectedProject.value;
+  if (!project || projectRefreshError.value || refreshError.value || selectedIds.value.length < requiredWindows.value) return;
   const ids = [...selectedIds.value];
   return changeGroups(
     "group",
     async () => {
-      await taskbarGrouping.applyGroup(ids);
+      await taskbarGrouping.applyGroup(ids, project.id);
       selectedIds.value = [];
     },
-    `Grouped ${ids.length} windows`,
+    `Grouped ${ids.length + project.members.length} windows in ${project.name}`,
     "Could not group the selected windows. Check that they are still open and try again. Use Restore all taskbar buttons if any buttons changed.",
   );
 }
@@ -141,41 +245,97 @@ function restore(groupId?: string) {
           Open WITS Tools on Windows to manage taskbar groups.
         </p>
         <p
-          v-if="actionError"
+          v-if="actionError?.action === 'restore'"
           role="alert"
           class="taskbar-error"
         >
-          {{ actionError }}
+          {{ actionError.message }}
         </p>
       </Card>
 
-      <!-- Use the actual window titles to identify each active group. -->
-      <Card v-if="activeGroups.length" as="section" aria-labelledby="taskbar-grouped-heading">
+      <!-- Saved names stay available between grouping sessions. -->
+      <Card v-if="supported" as="section" aria-labelledby="taskbar-grouped-heading">
         <CardHeader>
           <h2 id="taskbar-grouped-heading" ref="groupedHeading" tabindex="-1" class="font-semibold">
-            Active groups
+            Projects
           </h2>
         </CardHeader>
-        <CardContent>
-          <ul class="tool-card-children">
+        <CardContent class="taskbar-picker">
+          <p v-if="projectRefreshError" role="alert" class="taskbar-error">
+            Could not read saved projects. Refresh windows to try again.
+          </p>
+          <form @submit.prevent="createProject">
+            <ToolFieldCard
+              title="New project"
+              description="Save a name so you can choose windows again later."
+              label-for="taskbar-project-name"
+            >
+              <div class="taskbar-project-form">
+                <input
+                  id="taskbar-project-name"
+                  v-model="projectName"
+                  type="text"
+                  maxlength="80"
+                  required
+                  :aria-invalid="nameError ? 'true' : undefined"
+                  :aria-describedby="nameError ? 'taskbar-project-error' : undefined"
+                  :disabled="pending !== null || projectRefreshError"
+                  @input="nameError = ''"
+                />
+                <button type="submit" :disabled="pending !== null || projectRefreshError || !projectName.trim()">
+                  {{ pending === "create" ? "Saving…" : "Save project" }}
+                </button>
+              </div>
+              <p v-if="nameError" id="taskbar-project-error" role="alert" class="taskbar-error">
+                {{ nameError }}
+              </p>
+            </ToolFieldCard>
+          </form>
+          <ul v-if="projectGroups.length" class="tool-card-children">
             <Card
-              v-for="group in activeGroups"
+              v-for="group in projectGroups"
               :key="group.id"
               as="li"
               variant="child"
               class="taskbar-heading"
             >
               <div class="taskbar-group-members">
-                <h3 class="font-semibold">Group with {{ group.members.length }} {{ group.members.length === 1 ? "open window" : "open windows" }}</h3>
-                <ul class="tool-card-description">
+                <h3 class="font-semibold">{{ group.name }}</h3>
+                <p v-if="group.members.length" class="tool-card-description">
+                  {{ group.members.length }} {{ group.members.length === 1 ? "open window" : "open windows" }}
+                </p>
+                <p v-if="group.members.length === 1 && !group.active" class="tool-card-description">
+                  Uses its normal taskbar button
+                </p>
+                <ul v-if="group.members.length" class="tool-card-description">
                   <li v-for="member in group.members" :key="member.id">
                     {{ member.title }}<template v-if="member.appName"> ({{ member.appName }})</template>
                   </li>
                 </ul>
+                <p v-else class="tool-card-description">
+                  {{ group.active ? "Windows are grouped" : "No windows grouped" }}
+                </p>
               </div>
-              <button type="button" :disabled="pending !== null" @click="restore(group.id)">
-                Restore group
-              </button>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  v-if="!group.active"
+                  type="button"
+                  :aria-label="`Choose windows for ${group.name}`"
+                  :aria-pressed="selectedProjectId === group.id"
+                  :disabled="pending !== null || projectRefreshError"
+                  @click="chooseProject(group.id)"
+                >
+                  {{ selectedProjectId === group.id ? "Choosing windows" : "Choose windows" }}
+                </button>
+                <button
+                  v-if="group.active || group.members.length"
+                  type="button"
+                  :disabled="pending !== null"
+                  @click="restore(group.id)"
+                >
+                  {{ group.active ? "Restore group" : "Clear assignment" }}
+                </button>
+              </div>
             </Card>
           </ul>
         </CardContent>
@@ -189,7 +349,13 @@ function restore(groupId?: string) {
               <h2 id="taskbar-available-heading" ref="availableHeading" tabindex="-1" class="font-semibold">
                 Open windows
               </h2>
-              <p id="taskbar-selection-hint" class="tool-card-description">Select at least two windows.</p>
+              <p id="taskbar-selection-hint" class="tool-card-description">
+                {{ selectedProject
+                  ? requiredWindows === 1
+                    ? `Select at least one more window for ${selectedProject.name}.`
+                    : `Select at least two windows for ${selectedProject.name}.`
+                  : "Choose a saved project to select windows." }}
+              </p>
             </div>
             <button type="button" class="taskbar-refresh" :disabled="pending !== null" @click="refresh">
               <WorkspaceIcon name="reload" />
@@ -204,13 +370,13 @@ function restore(groupId?: string) {
               Looking for open windows…
             </p>
             <p v-else-if="!availableWindows.length" class="tool-card-description">
-              Open another app window or restore a group, then refresh.
+              Open another app window or restore a group.
             </p>
 
             <fieldset
               v-if="availableWindows.length"
               class="min-w-0"
-              :disabled="pending !== null || refreshError"
+              :disabled="!selectedProject || pending !== null || refreshError || projectRefreshError"
               aria-describedby="taskbar-selection-hint"
             >
               <legend class="sr-only">Windows to group</legend>
@@ -227,15 +393,20 @@ function restore(groupId?: string) {
               </ul>
             </fieldset>
 
+            <!-- Put grouping failures next to the action, even in a long window list. -->
+            <p v-if="actionError?.action === 'group'" role="alert" class="taskbar-error">
+              {{ actionError.message }}
+            </p>
+
             <!-- The count stays visible and reports selection changes without moving focus. -->
-            <div class="taskbar-heading">
+            <div v-if="selectedProject" class="taskbar-heading">
               <p role="status" aria-atomic="true" class="tool-card-description">
                 {{ selectedIds.length }} {{ selectedIds.length === 1 ? "window selected" : "windows selected" }}
               </p>
               <button
                 type="submit"
                 class="primary-button"
-                :disabled="pending !== null || refreshError || selectedIds.length < 2"
+                :disabled="pending !== null || refreshError || projectRefreshError || selectedIds.length < requiredWindows"
               >
                 {{ pending === "group" ? "Grouping…" : "Group selected windows" }}
               </button>
@@ -274,6 +445,18 @@ function restore(groupId?: string) {
 .taskbar-picker {
   display: grid;
   gap: 0.75rem;
+}
+
+.taskbar-project-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.taskbar-project-form input {
+  flex: 1 1 12rem;
+  min-width: 0;
 }
 
 .taskbar-refresh {

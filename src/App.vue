@@ -6,6 +6,7 @@ import { useRoute, useRouter } from "vue-router";
 import { browser } from "./api/browser";
 import { crawler } from "./api/crawler";
 import { downloader } from "./api/downloader";
+import { supportsTaskbarGrouping, taskbarGrouping } from "./api/taskbar-grouping";
 import { cancelVaultTransfer, vaultAction } from "./api/vault";
 import { visualEditor } from "./api/visual-editor";
 import { editorNotice } from "./const/markdown-editor/errors";
@@ -189,8 +190,20 @@ const closeError = useWindowClose(async () => {
   }
   await cancelVaultTransfer().catch(() => undefined);
   await Promise.allSettled([crawler.shutdown(), downloader.shutdown(), vaultAction({ kind: "lock" })]);
+
   return true;
-});
+}, supportsTaskbarGrouping() ? {
+  // Both close paths run the checks above before the native tray decides
+  // whether to hide the workspace or restore and exit.
+  quitEvent: "taskbar-quit-requested",
+  finish: async (quit) => {
+    try {
+      await taskbarGrouping.finishClose(quit);
+    } catch {
+      throw new Error("Could not restore the taskbar buttons. Try Restore all taskbar buttons in Taskbar Groups, then close WITS Tools again.");
+    }
+  },
+} : undefined);
 </script>
 
 <template>

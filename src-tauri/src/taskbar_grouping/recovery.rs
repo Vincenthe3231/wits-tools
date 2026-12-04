@@ -1,19 +1,34 @@
 //! Keeps a copy of the original window identities in a process that outlives the writer.
 
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use super::native::{self, WindowIdentity};
 
 pub(super) const WORKER_ARGUMENT: &str = "--taskbar-recovery-worker";
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+const GROUP_PREFIX: &str = "WitsTools.Taskbar.Project.";
+
+pub(super) fn activation_app_id(activation: Uuid) -> Vec<u16> {
+    format!("{GROUP_PREFIX}{}", activation.simple())
+        .encode_utf16()
+        .collect()
+}
+
+pub(super) fn is_group_app_id(app_id: &[u16]) -> bool {
+    app_id.starts_with(&GROUP_PREFIX.encode_utf16().collect::<Vec<_>>())
+}
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Member {
@@ -60,6 +75,99 @@ impl RecoveryPlan {
     }
 }
 
+// The writer holds an exclusive lock for the lifetime of an active group.
+// After it exits, the helper or a later WITS process can acquire that lock.
+pub(super) struct RecoveryJournal {
+    path: PathBuf,
+    file: File,
+}
+
+impl RecoveryJournal {
+    pub(super) fn write(directory: &Path, activation: Uuid, plan: &RecoveryPlan) -> Result<Self> {
+        fs::create_dir_all(directory)?;
+        let path = directory.join(format!("{activation}.json"));
+        let temporary = tempfile::NamedTempFile::new_in(directory)?;
+        FileExt::lock_exclusive(temporary.as_file())?;
+        serde_json::to_writer(temporary.as_file(), plan)?;
+        temporary.as_file().sync_all()?;
+        let file = temporary.persist_noclobber(&path)?;
+        Ok(Self { path, file })
+    }
+
+    fn open(path: &Path) -> Result<Option<Self>> {
+        let file = match OpenOptions::new().read(true).write(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        match FileExt::try_lock_exclusive(&file) {
+            Ok(()) => Ok(Some(Self {
+                path: path.to_owned(),
+                file,
+            })),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    // Keep unfinished records for a retry. The exclusive lock serializes a
+    // surviving helper with Restore all in a newly launched workspace.
+    fn restore(&self) -> Result<()> {
+        let activation =
+            journal_activation(&self.path).context("Invalid taskbar recovery filename.")?;
+        let plan: RecoveryPlan = serde_json::from_reader(&self.file)?;
+        ensure!(
+            plan.group_app_id == activation_app_id(activation),
+            "Invalid taskbar recovery identity."
+        );
+        plan.restore()?;
+        self.clear()
+    }
+
+    pub(super) fn clear(&self) -> Result<()> {
+        match fs::remove_file(&self.path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
+fn journal_activation(path: &Path) -> Option<Uuid> {
+    if path.extension()?.to_str()? != "json" {
+        return None;
+    }
+    Uuid::parse_str(path.file_stem()?.to_str()?).ok()
+}
+
+// Skip live writers and attempt every unlocked journal. A failed recovery
+// leaves the original identities available for a later Restore all.
+pub(super) fn restore_orphans(directory: &Path) -> Result<()> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut first_error = None;
+    for entry in entries {
+        let result = (|| -> Result<()> {
+            let path = entry?.path();
+            if journal_activation(&path).is_some()
+                && let Some(journal) = RecoveryJournal::open(&path)?
+            {
+                journal.restore()?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
 // Only the writer keeps the pipe's write end. After a crash Windows closes it,
 // and the helper can restore without a cleanup callback in the writer process.
 pub(super) struct RecoveryProcess {
@@ -68,7 +176,7 @@ pub(super) struct RecoveryProcess {
 }
 
 impl RecoveryProcess {
-    pub(super) fn start(plan: &RecoveryPlan) -> Result<Self> {
+    pub(super) fn start(journal: &RecoveryJournal) -> Result<Self> {
         let mut child = Command::new(std::env::current_exe()?)
             .arg(WORKER_ARGUMENT)
             .creation_flags(CREATE_NO_WINDOW)
@@ -78,9 +186,9 @@ impl RecoveryProcess {
             .spawn()
             .context("Could not launch taskbar crash recovery.")?;
 
-        // Wait for the helper to deserialize the plan and initialize COM before
+        // Wait for the helper to receive the journal path and initialize COM before
         // any property changes. Bound the wait if the helper cannot start.
-        match Self::prepare(&mut child, plan) {
+        match Self::prepare(&mut child, &journal.path) {
             Ok(lifetime) => Ok(Self {
                 child,
                 _lifetime: lifetime,
@@ -93,19 +201,19 @@ impl RecoveryProcess {
         }
     }
 
-    fn prepare(child: &mut Child, plan: &RecoveryPlan) -> Result<ChildStdin> {
+    fn prepare(child: &mut Child, journal: &Path) -> Result<ChildStdin> {
         let mut lifetime = child.stdin.take().context("Missing recovery input pipe.")?;
         let mut reply = child
             .stdout
             .take()
             .context("Missing recovery reply pipe.")?;
         let (ready, receiver) = mpsc::sync_channel(1);
-        let plan = serde_json::to_vec(plan)?;
+        let path = serde_json::to_vec(journal)?;
         // Send and read on the waiter thread so either blocked pipe respects the
-        // timeout, including when a large plan exceeds the pipe buffer.
+        // startup timeout.
         std::thread::Builder::new().spawn(move || {
             let result = (|| -> Result<ChildStdin> {
-                lifetime.write_all(&plan)?;
+                lifetime.write_all(&path)?;
                 lifetime.write_all(b"\n")?;
                 let mut marker = [0];
                 reply.read_exact(&mut marker)?;
@@ -122,27 +230,37 @@ impl RecoveryProcess {
     }
 }
 
-// The worker has no Tauri window. It reads one plan, acknowledges readiness,
+// The worker has no Tauri window. It reads the journal path, acknowledges readiness,
 // then waits for EOF. A brief retry covers transient Shell failures at exit.
 pub(super) fn run_worker() -> Result<()> {
     let mut input = io::stdin().lock();
     let mut encoded = String::new();
     input.read_line(&mut encoded)?;
-    let plan: RecoveryPlan = serde_json::from_str(&encoded)?;
+    let path: PathBuf = serde_json::from_str(&encoded)?;
+    ensure!(
+        journal_activation(&path).is_some() && path.is_file(),
+        "Missing taskbar recovery journal."
+    );
     native::with_com(|| {
         let mut output = io::stdout().lock();
         output.write_all(&[1])?;
         output.flush()?;
         drop(output);
         // The writer is unreachable after EOF or a failed read. Either case
-        // calls for restoration once the plan has been acknowledged.
+        // calls for restoration once the journal has been acknowledged.
         let _ = io::copy(&mut input, &mut io::sink());
-        for _ in 0..2 {
-            if plan.restore().is_ok() {
-                return Ok(());
+        // Pipe closure can arrive just before the writer releases the file
+        // lock. Reload on every attempt and leave the record on any failure.
+        for attempt in 0..3 {
+            match RecoveryJournal::open(&path).and_then(|journal| match journal {
+                Some(journal) => journal.restore().map(|()| true),
+                None => Ok(!path.try_exists()?),
+            }) {
+                Ok(true) => return Ok(()),
+                Err(error) if attempt == 2 => return Err(error),
+                _ => std::thread::sleep(Duration::from_millis(150)),
             }
-            std::thread::sleep(Duration::from_millis(150));
         }
-        plan.restore()
+        anyhow::bail!("Taskbar recovery journal is still locked.");
     })
 }
