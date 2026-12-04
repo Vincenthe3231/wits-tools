@@ -2,6 +2,7 @@
 
 use std::io;
 use std::mem::ManuallyDrop;
+use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows_core::PWSTR;
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM};
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetShellWindow, GetWindow,
@@ -96,6 +97,27 @@ impl WindowIdentity {
 
     pub(super) fn is_selectable(self) -> bool {
         self.process_id != std::process::id() && selectable(self.handle as HWND)
+    }
+
+    // Return only the executable name. The picker needs an app label, and it
+    // can still show the window title when the process name is unavailable.
+    pub(super) fn app_name(self) -> Option<String> {
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, self.process_id) };
+        if process.is_null() {
+            return None;
+        }
+        let mut path = vec![0; 32_768];
+        let mut length = path.len() as u32;
+        let read =
+            unsafe { QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) };
+        unsafe { CloseHandle(process) };
+        if read == 0 {
+            return None;
+        }
+        let image = String::from_utf16_lossy(&path[..length as usize]);
+        Path::new(&image)
+            .file_stem()
+            .map(|name| name.to_string_lossy().into_owned())
     }
 
     fn property_store(self) -> windows_core::Result<IPropertyStore> {

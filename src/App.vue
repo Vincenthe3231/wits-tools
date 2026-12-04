@@ -259,7 +259,7 @@ const closeError = useWindowClose(async () => {
       <div class="workspace-content">
         <RouterView v-slot="{ Component }">
           <NavigationTransition kind="page" direction="left">
-            <KeepAlive include="ApiTesterPage,CrawlerPage,DownloaderPage,EditorHomePage">
+            <KeepAlive include="ApiTesterPage,CrawlerPage,DownloaderPage,EditorHomePage,TaskbarGroupingPage">
               <component
                 :is="Component"
                 v-if="!enterEditor && !enterVisualEditor"

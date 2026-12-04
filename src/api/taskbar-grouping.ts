@@ -2,7 +2,12 @@
 import { invoke } from "@tauri-apps/api/core";
 
 // Treat the window ID as opaque and obtain it from the current window list.
-export type TaskbarWindow = { id: string; title: string };
+export type TaskbarWindow = {
+  id: string;
+  title: string;
+  appName: string | null;
+  groupId: string | null;
+};
 
 export const taskbarGrouping = {
   listWindows: () => invoke<TaskbarWindow[]>("taskbar_list_windows"),

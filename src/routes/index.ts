@@ -43,5 +43,11 @@ export const router = createRouter({
       name: "browser",
       component: () => import("../pages/browser/BrowserLauncher.vue"),
     },
+    // Load the window selection tool only when it is opened.
+    {
+      path: "/tools/taskbar-grouping",
+      name: "taskbar-grouping",
+      component: () => import("../pages/taskbar-grouping/TaskbarGroupingPage.vue"),
+    },
   ],
 });

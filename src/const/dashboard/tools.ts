@@ -47,4 +47,12 @@ export const tools = [
     keywords: "browser web website tabs private cookies session downloads",
     icon: "globe",
   },
+  // Use the same catalog entry for the dashboard, sidebar, and tool search.
+  {
+    routeName: "taskbar-grouping",
+    name: "Taskbar Groups",
+    description: "Group selected windows under one Windows taskbar button.",
+    keywords: "windows multitasking project group switch combine taskbar",
+    icon: "grid",
+  },
 ] as const;

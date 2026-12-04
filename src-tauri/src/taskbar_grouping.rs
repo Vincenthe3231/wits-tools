@@ -24,10 +24,13 @@ struct ActiveGroup {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct WindowChoice {
     // Keeping the identity opaque avoids rounding process timestamps in JS.
     id: String,
     title: String,
+    app_name: Option<String>,
+    group_id: Option<Uuid>,
 }
 
 // The hidden helper uses this entry before Tauri starts, so it never opens a
@@ -49,6 +52,30 @@ pub(crate) fn recovery_worker_exit_code() -> Option<i32> {
 }
 
 impl TaskbarState {
+    // Derive selected-window eligibility from the native group state so the
+    // editor can reopen without losing access to its existing assignments.
+    fn windows(&self) -> Result<Vec<WindowChoice>> {
+        let groups = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        let memberships: HashMap<_, _> = groups
+            .iter()
+            .flat_map(|(id, group)| group.plan.members.iter().map(|member| (member.window, *id)))
+            .collect();
+        native::list()?
+            .into_iter()
+            .map(|(window, title)| {
+                Ok(WindowChoice {
+                    id: serde_json::to_string(&window)?,
+                    title,
+                    app_name: window.app_name(),
+                    group_id: memberships.get(&window).copied(),
+                })
+            })
+            .collect()
+    }
+
     // Resolve every selection and arm recovery before changing any window.
     fn apply(&self, windows: Vec<WindowIdentity>) -> Result<Uuid> {
         ensure!(windows.len() >= 2, "Select at least two open windows.");
@@ -176,19 +203,8 @@ async fn run<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub(crate) async fn taskbar_list_windows() -> Result<Vec<WindowChoice>, String> {
-    run(|| {
-        native::list()?
-            .into_iter()
-            .map(|(window, title)| {
-                Ok(WindowChoice {
-                    id: serde_json::to_string(&window)?,
-                    title,
-                })
-            })
-            .collect()
-    })
-    .await
+pub(crate) async fn taskbar_list_windows(app: AppHandle) -> Result<Vec<WindowChoice>, String> {
+    run(move || app.state::<TaskbarState>().windows()).await
 }
 
 #[tauri::command]
