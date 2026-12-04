@@ -10,12 +10,14 @@ import ToolFieldCard from "../../components/ui/ToolFieldCard.vue";
 import WorkspaceIcon from "../../components/ui/WorkspaceIcon.vue";
 import { useActiveToolCard } from "../../composables/use-active-tool-card";
 import { notify } from "../../composables/use-notifications";
+import { useTaskbarWindowPicker } from "../../composables/use-taskbar-window-picker";
 
 // Keep the draft selection on navigation. Refresh native assignments when
 // the page is opened again so restoration controls reflect the current windows.
 defineOptions({ name: "TaskbarGroupingPage" });
 const supported = supportsTaskbarGrouping();
 const workspace = ref<HTMLElement>();
+const { openPicker } = useTaskbarWindowPicker();
 useActiveToolCard(workspace);
 
 const availableHeading = ref<HTMLHeadingElement>();
@@ -149,14 +151,11 @@ async function changeGroups(
     changed = true;
     notify({ severity: "success", title: success });
   } catch (error) {
-    // A legacy override can outlast its recovery record. Keep the selection
-    // intact and explain how to recover without guessing the original ID.
-    const orphanPrefix = "orphaned_taskbar_window:";
     let message = failure;
-    if (action === "group" && typeof error === "string" && error.startsWith(orphanPrefix)) {
-      const blocked = availableWindows.value.find((window) => window.id === error.slice(orphanPrefix.length));
-      const name = blocked ? `“${blocked.title}”` : "A selected window";
-      message = `${name} is still grouped from an earlier run. Use Restore all taskbar buttons. If it stays grouped, save your work and reopen that window, or uncheck it.`;
+    if (error === "taskbar_recovery_peer_running") {
+      message = "Another WITS Tools process may still own a selected window’s taskbar override. Try again once that process exits.";
+    } else if (error === "taskbar_recovery_identity_still_owned") {
+      message = "WITS Tools could not verify that a selected window’s taskbar override was safe to clear.";
     }
     actionError.value = { action, message };
   }
@@ -317,6 +316,15 @@ function restore(groupId?: string) {
                 </p>
               </div>
               <div class="flex flex-wrap gap-2">
+                <button
+                  v-if="group.active && group.members.length >= 2"
+                  type="button"
+                  aria-haspopup="dialog"
+                  :aria-label="`Switch windows in ${group.name}`"
+                  @click="openPicker(group.id, $event.currentTarget as HTMLButtonElement)"
+                >
+                  Switch windows
+                </button>
                 <button
                   v-if="!group.active"
                   type="button"

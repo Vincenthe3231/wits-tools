@@ -1,6 +1,6 @@
-//! Saves project names and stable IDs independently of live Windows handles.
+//! Persists project names and the exact windows selected for each project.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::Path;
 
@@ -9,12 +9,16 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::native::WindowIdentity;
+
 const PROJECTS_FILE: &str = "taskbar-projects.json";
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Project {
     pub(super) id: Uuid,
     pub(super) name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) members: Vec<WindowIdentity>,
 }
 
 // A missing file means there are no saved projects yet. Propagate corrupt or
@@ -37,14 +41,7 @@ pub(super) fn create(directory: &Path, name: &str) -> Result<Project> {
             && !name.chars().any(char::is_control),
         "invalid_project_name"
     );
-    fs::create_dir_all(directory)?;
-    let lock = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(directory.join("taskbar-projects.lock"))?;
-    FileExt::lock_exclusive(&lock)?;
-
+    let _lock = lock(directory)?;
     let mut projects = load(directory)?;
     let folded_name = name.to_lowercase();
     ensure!(
@@ -57,10 +54,57 @@ pub(super) fn create(directory: &Path, name: &str) -> Result<Project> {
     projects.push(Project {
         id: Uuid::new_v4(),
         name: name.to_owned(),
+        members: Vec::new(),
     });
+    save(directory, &projects)?;
+    projects.pop().context("The new project was not saved.")
+}
+
+pub(super) fn save_members(directory: &Path, id: Uuid, members: Vec<WindowIdentity>) -> Result<()> {
+    let _lock = lock(directory)?;
+    let mut projects = load(directory)?;
+    let index = projects
+        .iter()
+        .position(|project| project.id == id)
+        .context("The selected taskbar project no longer exists.")?;
+    for project in &mut projects {
+        project.members.retain(|window| !members.contains(window));
+    }
+    projects[index].members = members;
+    save(directory, &projects)
+}
+
+pub(super) fn forget_members(directory: &Path, only: Option<Uuid>) -> Result<()> {
+    let _lock = lock(directory)?;
+    let mut projects = load(directory)?;
+    let mut changed = false;
+    for project in &mut projects {
+        if only.is_none_or(|id| project.id == id) && !project.members.is_empty() {
+            project.members.clear();
+            changed = true;
+        }
+    }
+    if changed {
+        save(directory, &projects)?;
+    }
+    Ok(())
+}
+
+fn lock(directory: &Path) -> Result<File> {
+    fs::create_dir_all(directory)?;
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("taskbar-projects.lock"))?;
+    FileExt::lock_exclusive(&lock)?;
+    Ok(lock)
+}
+
+fn save(directory: &Path, projects: &[Project]) -> Result<()> {
     let file = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(file.as_file(), &projects)?;
+    serde_json::to_writer(file.as_file(), projects)?;
     file.as_file().sync_all()?;
     file.persist(directory.join(PROJECTS_FILE))?;
-    projects.pop().context("The new project was not saved.")
+    Ok(())
 }

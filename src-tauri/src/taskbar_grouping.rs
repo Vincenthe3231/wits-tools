@@ -7,7 +7,7 @@ mod tray;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -19,6 +19,8 @@ use uuid::Uuid;
 
 use self::native::WindowIdentity;
 use self::recovery::{Member, RecoveryJournal, RecoveryPlan, RecoveryProcess};
+
+const RECOVERY_DIRECTORY: &str = "taskbar-recovery";
 
 #[derive(Default)]
 pub(crate) struct TaskbarState {
@@ -32,6 +34,11 @@ enum Group {
     Grouped(ActiveGroup),
 }
 
+enum GroupRequest {
+    Select(Vec<WindowIdentity>, Option<Uuid>),
+    Resume(Uuid),
+}
+
 struct ActiveGroup {
     plan: RecoveryPlan,
     recovery: RecoveryProcess,
@@ -42,8 +49,8 @@ struct ActiveGroup {
 // Report whether the current process still owns any of a saved project's windows.
 #[derive(Serialize)]
 pub(crate) struct SavedProject {
-    #[serde(flatten)]
-    project: projects::Project,
+    id: Uuid,
+    name: String,
     active: bool,
 }
 
@@ -98,6 +105,33 @@ impl TaskbarState {
         }))
     }
 
+    fn activate_member(&self, group_id: Uuid, window: WindowIdentity) -> Result<()> {
+        let groups = self
+            .groups
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        let Some(Group::Grouped(group)) = groups.get(&group_id) else {
+            anyhow::bail!("taskbar_window_unavailable");
+        };
+        ensure!(
+            group
+                .plan
+                .members
+                .iter()
+                .any(|member| member.window == window)
+                && group.surviving_windows().take(2).count() == 2
+                && window.is_current()?,
+            "taskbar_window_unavailable"
+        );
+        native::with_com(|| {
+            ensure!(
+                window.read_app_id()?.as_deref() == Some(group.plan.group_app_id.as_slice()),
+                "taskbar_window_unavailable"
+            );
+            window.activate()
+        })
+    }
+
     // Derive selected-window eligibility from the native group state so the
     // editor can reopen without losing access to its existing assignments.
     fn windows(&self) -> Result<Vec<WindowChoice>> {
@@ -138,18 +172,7 @@ impl TaskbarState {
     }
 
     // Resolve every selection and arm recovery before changing any window.
-    fn apply(
-        &self,
-        mut windows: Vec<WindowIdentity>,
-        project_id: Option<Uuid>,
-        recovery_directory: &Path,
-    ) -> Result<Uuid> {
-        ensure!(!windows.is_empty(), "Select at least one open window.");
-        let unique: HashSet<_> = windows.iter().copied().collect();
-        ensure!(
-            unique.len() == windows.len(),
-            "Select each window only once."
-        );
+    fn apply(&self, request: GroupRequest, data_directory: &Path) -> Result<Uuid> {
         let mut groups = self
             .groups
             .lock()
@@ -157,6 +180,56 @@ impl TaskbarState {
         ensure!(
             !self.exiting.load(Ordering::SeqCst),
             "WITS Tools is quitting."
+        );
+        let (mut windows, project_id, remember) = match request {
+            GroupRequest::Select(windows, project_id) => {
+                ensure!(!windows.is_empty(), "Select at least one open window.");
+                if let Some(id) = project_id {
+                    ensure!(
+                        projects::load(data_directory)?
+                            .iter()
+                            .any(|project| project.id == id),
+                        "The selected taskbar project no longer exists."
+                    );
+                }
+                (windows, project_id, true)
+            }
+            GroupRequest::Resume(id) => {
+                if groups.contains_key(&id) {
+                    return Ok(id);
+                }
+                // Reload under the group lock so a concurrent Restore cannot
+                // be undone by an earlier startup snapshot.
+                let Some(project) = projects::load(data_directory)?
+                    .into_iter()
+                    .find(|project| project.id == id)
+                else {
+                    return Ok(id);
+                };
+                let mut seen = HashSet::new();
+                let mut windows = Vec::new();
+                for window in project.members {
+                    if seen.insert(window)
+                        && window.is_current().unwrap_or(false)
+                        && window.is_selectable()
+                        && !groups.values().any(|group| group.contains(window))
+                    {
+                        windows.push(window);
+                    }
+                }
+                if windows.len() < 2 {
+                    if let Some(window) = windows.pop() {
+                        groups.insert(id, Group::Single(window));
+                    }
+                    return Ok(id);
+                }
+                (windows, Some(id), false)
+            }
+        };
+        let unique: HashSet<_> = windows.iter().copied().collect();
+        ensure!(
+            unique.len() == windows.len(),
+            "Select each window only once."
         );
         let group_id = project_id.unwrap_or_else(Uuid::new_v4);
         match groups.get(&group_id) {
@@ -173,10 +246,11 @@ impl TaskbarState {
             _ => {}
         }
         ensure!(windows.len() >= 2, "Select at least two open windows.");
+        let recovery_directory = data_directory.join(RECOVERY_DIRECTORY);
         native::with_com(|| {
             // A previous writer may have died with no helper left. Recover its
             // windows before taking originals for a new activation.
-            recovery::restore_orphans(recovery_directory)?;
+            recovery::restore_orphans(&recovery_directory)?;
             let mut members = Vec::with_capacity(windows.len());
             for window in windows {
                 ensure!(
@@ -189,17 +263,12 @@ impl TaskbarState {
                         .any(|(id, group)| *id != group_id && group.contains(window)),
                     "A selected window already belongs to an active taskbar group."
                 );
-                let original = window.read_app_id()?;
-                // Identify the blocked selection without exposing the Shell
-                // property value or removing an override with no saved original.
-                if original.as_deref().is_some_and(recovery::is_group_app_id) {
-                    anyhow::bail!(
-                        "orphaned_taskbar_window:{}",
-                        serde_json::to_string(&window)?
-                    );
-                }
-                members.push(Member { window, original });
+                members.push(Member {
+                    window,
+                    original: window.read_app_id()?,
+                });
             }
+            Self::recover_selected_identities(&groups, &recovery_directory, &mut members)?;
 
             let activation = Uuid::new_v4();
             let plan = RecoveryPlan {
@@ -208,7 +277,7 @@ impl TaskbarState {
                 group_app_id: recovery::activation_app_id(activation),
                 members,
             };
-            let journal = RecoveryJournal::write(recovery_directory, activation, &plan)?;
+            let journal = RecoveryJournal::write(&recovery_directory, activation, &plan)?;
             let recovery = match RecoveryProcess::start(&journal) {
                 Ok(recovery) => recovery,
                 Err(error) => {
@@ -222,7 +291,20 @@ impl TaskbarState {
                 journal,
                 saved: project_id.is_some(),
             };
-            if let Err(error) = group.apply() {
+            let result = group.apply().and_then(|()| {
+                if let Some(id) = project_id.filter(|_| remember) {
+                    let selected = group
+                        .plan
+                        .members
+                        .iter()
+                        .map(|member| member.window)
+                        .collect();
+                    projects::save_members(data_directory, id, selected)
+                        .context("Could not remember the project’s selected windows.")?;
+                }
+                Ok(())
+            });
+            if let Err(error) = result {
                 if let Err(rollback) = group.restore() {
                     // Retain the recovery plan so Restore all can retry and the
                     // helper can still recover after process exit.
@@ -238,15 +320,67 @@ impl TaskbarState {
         })
     }
 
+    fn recover_selected_identities(
+        groups: &HashMap<Uuid, Group>,
+        directory: &Path,
+        members: &mut [Member],
+    ) -> Result<()> {
+        let mut stale_candidates = members
+            .iter_mut()
+            .filter(|member| {
+                member
+                    .original
+                    .as_deref()
+                    .is_some_and(recovery::is_group_app_id)
+            })
+            .peekable();
+        if stale_candidates.peek().is_none() {
+            return Ok(());
+        }
+        ensure!(
+            !native::has_other_wits_process()?,
+            "taskbar_recovery_peer_running"
+        );
+        let active = Self::active_app_ids(groups);
+        for member in stale_candidates {
+            recovery::reset_missing_identity(member.window, directory, &active)?;
+            member.original = member.window.read_app_id()?;
+            ensure!(
+                !member
+                    .original
+                    .as_deref()
+                    .is_some_and(recovery::is_group_app_id),
+                "taskbar_recovery_identity_still_owned"
+            );
+        }
+        Ok(())
+    }
+
+    fn active_app_ids(groups: &HashMap<Uuid, Group>) -> HashSet<Vec<u16>> {
+        groups
+            .values()
+            .filter_map(|group| match group {
+                Group::Grouped(group) => Some(group.plan.group_app_id.clone()),
+                Group::Single(_) => None,
+            })
+            .collect()
+    }
+
     // A failed restore retains its plan for a later retry. Bulk restore still
     // attempts every group so one inaccessible window does not block the rest.
-    fn restore(&self, only: Option<Uuid>, recovery_directory: &Path) -> Result<()> {
+    fn restore(
+        &self,
+        only: Option<Uuid>,
+        recovery_directory: &Path,
+        forget_members_in: Option<&Path>,
+    ) -> Result<()> {
         let mut groups = self
             .groups
             .lock()
             .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        let mut first_error =
+            forget_members_in.and_then(|directory| projects::forget_members(directory, only).err());
         native::with_com(|| {
-            let mut first_error = None;
             groups.retain(|id, group| {
                 if only.is_some_and(|target| *id != target) {
                     return true;
@@ -266,6 +400,28 @@ impl TaskbarState {
                 && let Err(error) = recovery::restore_orphans(recovery_directory)
             {
                 first_error.get_or_insert(error);
+            }
+            first_error.map_or(Ok(()), Err)
+        })
+    }
+
+    // Hold the group lock through the scan so this process cannot activate a
+    // group between identifying an orphan and clearing its override.
+    fn reset_missing_identities(&self, directory: &Path) -> Result<()> {
+        let groups = self
+            .groups
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        if native::has_other_wits_process()? {
+            return Ok(());
+        }
+        let active = Self::active_app_ids(&groups);
+        native::with_com(|| {
+            let mut first_error = None;
+            for window in native::recovery_windows()? {
+                if let Err(error) = recovery::reset_missing_identity(window, directory, &active) {
+                    first_error.get_or_insert(error);
+                }
             }
             first_error.map_or(Ok(()), Err)
         })
@@ -412,7 +568,11 @@ pub(crate) async fn taskbar_list_projects(app: AppHandle) -> Result<Vec<SavedPro
             .into_iter()
             .map(|project| {
                 let active = matches!(groups.get(&project.id), Some(Group::Grouped(_)));
-                SavedProject { project, active }
+                SavedProject {
+                    id: project.id,
+                    name: project.name,
+                    active,
+                }
             })
             .collect())
     })
@@ -431,22 +591,14 @@ pub(crate) async fn taskbar_apply_group(
     project_id: Option<Uuid>,
 ) -> Result<Uuid, String> {
     run(move || {
-        // Validate the saved ID before a native window can be changed.
-        if let Some(id) = project_id {
-            ensure!(
-                projects::load(&app.path().app_local_data_dir()?)?
-                    .iter()
-                    .any(|project| project.id == id),
-                "The selected taskbar project no longer exists."
-            );
-        }
         let windows = window_ids
             .iter()
             .map(|id| serde_json::from_str(id).context("Invalid taskbar window identity."))
             .collect::<Result<Vec<_>>>()?;
-        let directory = recovery_directory(&app)?;
-        app.state::<TaskbarState>()
-            .apply(windows, project_id, &directory)
+        app.state::<TaskbarState>().apply(
+            GroupRequest::Select(windows, project_id),
+            &app.path().app_local_data_dir()?,
+        )
     })
     .await
 }
@@ -454,24 +606,42 @@ pub(crate) async fn taskbar_apply_group(
 #[tauri::command]
 pub(crate) async fn taskbar_restore_group(app: AppHandle, group_id: Uuid) -> Result<(), String> {
     run(move || {
-        let directory = recovery_directory(&app)?;
+        let directory = app.path().app_local_data_dir()?;
+        app.state::<TaskbarState>().restore(
+            Some(group_id),
+            &directory.join(RECOVERY_DIRECTORY),
+            Some(&directory),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn taskbar_activate_member(
+    app: AppHandle,
+    group_id: Uuid,
+    window_id: String,
+) -> Result<(), String> {
+    run(move || {
+        let window = serde_json::from_str(&window_id)?;
         app.state::<TaskbarState>()
-            .restore(Some(group_id), &directory)
+            .activate_member(group_id, window)
     })
     .await
 }
 
 #[tauri::command]
 pub(crate) async fn taskbar_restore_all(app: AppHandle) -> Result<(), String> {
-    run(move || {
-        let directory = recovery_directory(&app)?;
-        app.state::<TaskbarState>().restore(None, &directory)
-    })
-    .await
+    run(move || restore_all_with_fallback(&app)).await
 }
 
-fn recovery_directory(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_local_data_dir()?.join("taskbar-recovery"))
+// Restore exact identities before clearing WITS overrides without a journal.
+fn restore_all_with_fallback(app: &AppHandle) -> Result<()> {
+    let directory = app.path().app_local_data_dir()?;
+    let recovery = directory.join(RECOVERY_DIRECTORY);
+    let state = app.state::<TaskbarState>();
+    let restored = state.restore(None, &recovery, Some(&directory));
+    restored.and(state.reset_missing_identities(&recovery))
 }
 
 // A development session or process-tree shutdown may stop both the writer
@@ -479,8 +649,38 @@ fn recovery_directory(app: &AppHandle) -> Result<PathBuf> {
 // window or restoring any group whose writer still holds its journal lock.
 pub(crate) fn recover_on_startup(app: AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
-        let result = recovery_directory(&app)
-            .and_then(|directory| native::with_com(|| recovery::restore_orphans(&directory)));
+        let result = (|| {
+            let directory = app.path().app_local_data_dir()?;
+            let recovery_directory = directory.join(RECOVERY_DIRECTORY);
+            let state = app.state::<TaskbarState>();
+            native::with_com(|| recovery::restore_orphans(&recovery_directory))?;
+            let mut first_error = state.reset_missing_identities(&recovery_directory).err();
+            let remembered: Vec<_> = projects::load(&directory)?
+                .into_iter()
+                .filter(|project| !project.members.is_empty())
+                .collect();
+            if !remembered.is_empty() {
+                // A previous instance or its recovery worker can still be
+                // exiting when the user launches WITS again.
+                for _ in 0..12 {
+                    if !native::has_other_wits_process()? {
+                        for project in remembered {
+                            if let Err(error) =
+                                state.apply(GroupRequest::Resume(project.id), &directory)
+                            {
+                                first_error.get_or_insert(error.context(format!(
+                                    "Could not reopen taskbar project “{}”.",
+                                    project.name
+                                )));
+                            }
+                        }
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+            first_error.map_or(Ok(()), Err)
+        })();
         if let Err(error) = result {
             let _ = writeln!(
                 std::io::stderr(),

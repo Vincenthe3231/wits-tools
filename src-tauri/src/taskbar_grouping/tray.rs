@@ -6,10 +6,11 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
-use super::{TaskbarState, recovery_directory};
+use super::{RECOVERY_DIRECTORY, TaskbarState, restore_all_with_fallback};
 
 const TRAY_ID: &str = "taskbar-groups";
 const OPEN: &str = "taskbar-tray-open";
+const PICK_WINDOWS: &str = "taskbar-tray-pick-windows";
 const RESTORE: &str = "taskbar-tray-restore";
 const QUIT: &str = "taskbar-tray-quit";
 const QUIT_REQUESTED: &str = "taskbar-quit-requested";
@@ -17,6 +18,13 @@ const QUIT_REQUESTED: &str = "taskbar-quit-requested";
 // Build the native menu with the application icon and standard Windows input.
 pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, OPEN, "Open WITS Tools", true, None::<&str>)?;
+    let pick = MenuItem::with_id(
+        app,
+        PICK_WINDOWS,
+        "Switch project windows",
+        true,
+        None::<&str>,
+    )?;
     let restore = MenuItem::with_id(
         app,
         RESTORE,
@@ -26,13 +34,20 @@ pub(super) fn install(app: &AppHandle) -> tauri::Result<()> {
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &restore, &separator, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &pick, &restore, &separator, &quit])?;
     let mut tray = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("WITS Tools")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => reopen(app),
+            PICK_WINDOWS => {
+                let result = show_workspace(app)
+                    .and_then(|()| Ok(app.emit_to("main", "taskbar-pick-windows", ())?));
+                if result.is_err() {
+                    show_error(app, "Could not open the project window picker.");
+                }
+            }
             RESTORE => run_tray_action(app, false),
             QUIT => request_quit(app),
             _ => {}
@@ -102,7 +117,7 @@ fn run_tray_action(app: &AppHandle, quit: bool) {
         let result = if quit {
             finish_close(&app, true)
         } else {
-            restore_all(&app)
+            restore_all_with_fallback(&app)
         };
         if result.is_err() {
             show_error(
@@ -114,8 +129,8 @@ fn run_tray_action(app: &AppHandle, quit: bool) {
 }
 
 fn restore_all(app: &AppHandle) -> Result<()> {
-    let directory = recovery_directory(app)?;
-    app.state::<TaskbarState>().restore(None, &directory)
+    let directory = app.path().app_local_data_dir()?.join(RECOVERY_DIRECTORY);
+    app.state::<TaskbarState>().restore(None, &directory, None)
 }
 
 // Called after authorization for a visible workspace. Only hide when a tray

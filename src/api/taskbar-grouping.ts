@@ -24,6 +24,8 @@ export const taskbarGrouping = {
   createProject: (name: string) => invoke<string>("taskbar_create_project", { name }),
   applyGroup: (windowIds: string[], projectId?: string) =>
     invoke<string>("taskbar_apply_group", { windowIds, projectId }),
+  activateMember: (groupId: string, windowId: string) =>
+    invoke<void>("taskbar_activate_member", { groupId, windowId }),
   restoreGroup: (groupId: string) =>
     invoke<void>("taskbar_restore_group", { groupId }),
   restoreAll: () => invoke<void>("taskbar_restore_all"),

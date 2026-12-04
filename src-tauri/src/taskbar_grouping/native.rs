@@ -4,7 +4,7 @@ use std::io;
 use std::mem::ManuallyDrop;
 use std::path::Path;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{HWND as ShellHwnd, RPC_E_CHANGED_MODE};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
@@ -13,14 +13,20 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUn
 use windows::Win32::System::Variant::{VT_EMPTY, VT_LPWSTR};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows_core::PWSTR;
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_NO_MORE_FILES, FILETIME, HWND, INVALID_HANDLE_VALUE, LPARAM,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetShellWindow, GetWindow,
-    GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_APPWINDOW,
+    WS_EX_TOOLWINDOW,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -97,6 +103,25 @@ impl WindowIdentity {
 
     pub(super) fn is_selectable(self) -> bool {
         self.process_id != std::process::id() && selectable(self.handle as HWND)
+    }
+
+    pub(super) fn activate(self) -> Result<()> {
+        ensure!(
+            self.is_current()? && self.is_selectable(),
+            "taskbar_window_unavailable"
+        );
+        let window = self.handle as HWND;
+        if unsafe { IsIconic(window) } != 0 {
+            ensure!(
+                unsafe { ShowWindowAsync(window, SW_RESTORE) } != 0,
+                "taskbar_window_activation_failed"
+            );
+        }
+        ensure!(
+            unsafe { SetForegroundWindow(window) } != 0,
+            "taskbar_window_activation_failed"
+        );
+        Ok(())
     }
 
     // Return only the executable name. The picker needs an app label, and it
@@ -178,9 +203,8 @@ fn selectable(window: HWND) -> bool {
     }
 }
 
-// Collect handles in the FFI callback and do the fallible identity work after
-// returning to Rust, where a vanished window can be skipped.
-pub(super) fn list() -> io::Result<Vec<(WindowIdentity, String)>> {
+// Collect handles in the FFI callback and do fallible work after returning to Rust.
+fn window_handles() -> io::Result<Vec<HWND>> {
     unsafe extern "system" fn collect(window: HWND, output: LPARAM) -> i32 {
         unsafe { &mut *(output as *mut Vec<HWND>) }.push(window);
         1
@@ -191,7 +215,19 @@ pub(super) fn list() -> io::Result<Vec<(WindowIdentity, String)>> {
     if enumerated == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(handles
+    Ok(handles)
+}
+
+pub(super) fn recovery_windows() -> io::Result<Vec<WindowIdentity>> {
+    Ok(window_handles()?
+        .into_iter()
+        .filter_map(|window| identity(window).ok().flatten())
+        .filter(|window| window.process_id != std::process::id())
+        .collect())
+}
+
+pub(super) fn list() -> io::Result<Vec<(WindowIdentity, String)>> {
+    Ok(window_handles()?
         .into_iter()
         .filter_map(|window| {
             if !selectable(window) {
@@ -214,8 +250,54 @@ pub(super) fn list() -> io::Result<Vec<(WindowIdentity, String)>> {
         .collect())
 }
 
+// Legacy writers may have no journal. Skip fallback when another WITS
+// instance is present. Our own recovery workers use locked journals.
+pub(super) fn has_other_wits_process() -> io::Result<bool> {
+    let executable = std::env::current_exe()?;
+    let own_name = executable
+        .file_name()
+        .ok_or_else(|| io::Error::other("Missing WITS executable name."))?
+        .to_string_lossy();
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snapshot == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let own_pid = std::process::id();
+    let mut next = unsafe { Process32FirstW(snapshot, &mut entry) };
+    let result = loop {
+        if next == 0 {
+            let error = io::Error::last_os_error();
+            break if error.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                Ok(false)
+            } else {
+                Err(error)
+            };
+        }
+        let end = entry
+            .szExeFile
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
+        if entry.th32ProcessID != own_pid
+            && entry.th32ParentProcessID != own_pid
+            && (name.eq_ignore_ascii_case(&own_name) || name.eq_ignore_ascii_case("wits-tools.exe"))
+        {
+            break Ok(true);
+        }
+        next = unsafe { Process32NextW(snapshot, &mut entry) };
+    };
+    unsafe { CloseHandle(snapshot) };
+    result
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::ptr::{null, null_mut};
 
     use uuid::Uuid;
@@ -223,7 +305,9 @@ mod tests {
     use windows_sys::w;
 
     use super::super::TaskbarState;
-    use super::super::recovery::{Member, RecoveryJournal, RecoveryPlan, activation_app_id};
+    use super::super::recovery::{
+        Member, RecoveryJournal, RecoveryPlan, activation_app_id, reset_missing_identity,
+    };
     use super::{HWND, identity, with_com};
 
     // A disposable native window lets the test verify the actual Shell
@@ -272,15 +356,34 @@ mod tests {
             // A fresh process cannot restore a live writer's group. Once the
             // writer's lock disappears, the same request must recover it.
             let restarted = TaskbarState::default();
-            restarted.restore(None, directory.path())?;
+            restarted.restore(None, directory.path(), None)?;
             assert_eq!(
                 window.read_app_id()?.as_deref(),
                 Some(plan.group_app_id.as_slice())
             );
             drop(journal);
-            restarted.restore(None, directory.path())?;
+            restarted.restore(None, directory.path(), None)?;
             assert_eq!(window.read_app_id()?, original);
             assert_eq!(directory.path().read_dir()?.count(), 0);
+
+            // Fallback skips active IDs and existing records, and clears only
+            // an exact WITS override with no journal.
+            let journal = RecoveryJournal::write(directory.path(), activation, &plan)?;
+            window.write_app_id(Some(&plan.group_app_id))?;
+            reset_missing_identity(window, directory.path(), &HashSet::new())?;
+            assert_eq!(window.read_app_id()?, Some(plan.group_app_id.clone()));
+            journal.clear()?;
+            drop(journal);
+            let active = HashSet::from([plan.group_app_id.clone()]);
+            reset_missing_identity(window, directory.path(), &active)?;
+            assert_eq!(window.read_app_id()?, Some(plan.group_app_id));
+            reset_missing_identity(window, directory.path(), &HashSet::new())?;
+            assert!(window.read_app_id()?.is_none());
+            let app_id: Vec<_> = "Example.NormalApp".encode_utf16().collect();
+            window.write_app_id(Some(&app_id))?;
+            reset_missing_identity(window, directory.path(), &HashSet::new())?;
+            assert_eq!(window.read_app_id()?, Some(app_id));
+            window.write_app_id(original.as_deref())?;
             Ok(())
         })
     }

@@ -12,6 +12,7 @@ import { visualEditor } from "./api/visual-editor";
 import { editorNotice } from "./const/markdown-editor/errors";
 import { notify } from "./composables/use-notifications";
 import AppToaster from "./components/AppToaster.vue";
+import TaskbarWindowPicker from "./components/taskbar-grouping/TaskbarWindowPicker.vue";
 import { useWindowClose } from "./composables/use-window-close";
 import { useEditorLibrary } from "./composables/editor/use-editor-library";
 import WorkspaceAppearance from "./components/dashboard/WorkspaceAppearance.vue";
@@ -32,6 +33,7 @@ type CloseChoice = "save" | "discard" | "cancel";
 
 const route = useRoute();
 const router = useRouter();
+const taskbarGroupingSupported = supportsTaskbarGrouping();
 
 // Installer launches use a dedicated window view without normal workspace navigation.
 const VaultPage = defineAsyncComponent(() => import("./pages/vault/VaultPage.vue"));
@@ -192,7 +194,7 @@ const closeError = useWindowClose(async () => {
   await Promise.allSettled([crawler.shutdown(), downloader.shutdown(), vaultAction({ kind: "lock" })]);
 
   return true;
-}, supportsTaskbarGrouping() ? {
+}, taskbarGroupingSupported ? {
   // Both close paths run the checks above before the native tray decides
   // whether to hide the workspace or restore and exit.
   quitEvent: "taskbar-quit-requested",
@@ -209,6 +211,7 @@ const closeError = useWindowClose(async () => {
 <template>
   <!-- Keep notifications mounted across dashboard and tool routes. -->
   <AppToaster />
+  <TaskbarWindowPicker v-if="taskbarGroupingSupported && !installerWizard" />
 
   <VaultPage v-if="installerWizard" installer />
   <div

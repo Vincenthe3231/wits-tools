@@ -1,5 +1,6 @@
 //! Keeps a copy of the original window identities in a process that outlives the writer.
 
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -28,6 +29,47 @@ pub(super) fn activation_app_id(activation: Uuid) -> Vec<u16> {
 
 pub(super) fn is_group_app_id(app_id: &[u16]) -> bool {
     app_id.starts_with(&GROUP_PREFIX.encode_utf16().collect::<Vec<_>>())
+}
+
+// Clear only exact WITS activation IDs whose record is absent. Recheck the
+// window, its current property, and the journal immediately before writing.
+pub(super) fn reset_missing_identity(
+    window: WindowIdentity,
+    directory: &Path,
+    active: &HashSet<Vec<u16>>,
+) -> Result<()> {
+    let Ok(Some(current)) = window.read_app_id() else {
+        return Ok(());
+    };
+    let Ok(decoded) = String::from_utf16(&current) else {
+        return Ok(());
+    };
+    let Some(activation) = decoded
+        .strip_prefix(GROUP_PREFIX)
+        .and_then(|suffix| Uuid::parse_str(suffix).ok())
+    else {
+        return Ok(());
+    };
+    let journal = directory.join(format!("{activation}.json"));
+    if current != activation_app_id(activation)
+        || active.contains(&current)
+        || journal.try_exists()?
+    {
+        return Ok(());
+    }
+    if window.is_current()?
+        && window.read_app_id()?.as_deref() == Some(current.as_slice())
+        && !journal.try_exists()?
+    {
+        window.write_app_id(None)?;
+        if window.is_current()? {
+            ensure!(
+                window.read_app_id()?.is_none(),
+                "Windows did not clear a stale WITS taskbar identity."
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize, Serialize)]
