@@ -5,8 +5,16 @@ pub mod crawler;
 mod downloader;
 mod http_transfer;
 mod markdown_editor;
+#[cfg(windows)]
+mod taskbar_grouping;
 mod vault;
 mod visual_editor;
+
+// Dispatch the crash-recovery subprocess before building an application window.
+#[cfg(windows)]
+pub fn taskbar_recovery_worker_exit_code() -> Option<i32> {
+    taskbar_grouping::recovery_worker_exit_code()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -18,6 +26,13 @@ pub fn run() {
     ];
     let browser_toolbar: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool =
         tauri::generate_handler![browser::browser_toolbar];
+    #[cfg(windows)]
+    let taskbar_handle: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        taskbar_grouping::taskbar_list_windows,
+        taskbar_grouping::taskbar_apply_group,
+        taskbar_grouping::taskbar_restore_group,
+        taskbar_grouping::taskbar_restore_all,
+    ];
     let handle: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         markdown_editor::commands::editor_open,
         markdown_editor::commands::editor_export_package,
@@ -66,7 +81,11 @@ pub fn run() {
         vault::vault_action,
         vault::vault_cancel,
     ];
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Keep active taskbar groups tied to the native process.
+    #[cfg(windows)]
+    let builder = builder.manage(taskbar_grouping::TaskbarState::default());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(markdown_editor::EditorState::default())
@@ -93,6 +112,11 @@ pub fn run() {
                 | "browser_prepare_close"
                 | "browser_cancel_close"
                 | "browser_finish_close" => browser_handle(invoke),
+                #[cfg(windows)]
+                "taskbar_list_windows"
+                | "taskbar_apply_group"
+                | "taskbar_restore_group"
+                | "taskbar_restore_all" => taskbar_handle(invoke),
                 _ => handle(invoke),
             }
         })
