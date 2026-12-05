@@ -49,10 +49,12 @@ struct ActiveGroup {
 
 // Report whether the current process still owns any of a saved project's windows.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct SavedProject {
     id: Uuid,
     name: String,
     active: bool,
+    assigned_window_ids: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -91,21 +93,23 @@ impl TaskbarState {
             .groups
             .lock()
             .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        // The wheel switches windows regardless of their native taskbar identity.
         Ok(groups
             .iter()
             .filter_map(|(&id, group)| {
-                let Group::Grouped(group) = group else {
-                    return None;
+                let available = |window: WindowIdentity| {
+                    window.is_current().unwrap_or(false) && window.is_selectable()
                 };
-                let count = group
-                    .plan
-                    .members
-                    .iter()
-                    .filter(|member| {
-                        member.window.is_current().unwrap_or(false) && member.window.is_selectable()
-                    })
-                    .count();
-                (count >= 2).then_some((id, count))
+                let count = match group {
+                    Group::Single(window) => usize::from(available(*window)),
+                    Group::Grouped(group) => group
+                        .plan
+                        .members
+                        .iter()
+                        .filter(|member| available(member.window))
+                        .count(),
+                };
+                (count > 0).then_some((id, count))
             })
             .collect())
     }
@@ -136,19 +140,46 @@ impl TaskbarState {
             .groups
             .lock()
             .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
-        let Some(Group::Grouped(group)) = groups.get(&group_id) else {
+        let Some(group) = groups.get(&group_id) else {
             anyhow::bail!("taskbar_window_unavailable");
         };
+        Self::activate_group_window(group, window)
+    }
+
+    // Recheck live membership when the wheel selection is made.
+    fn activate_only_member(&self, group_id: Uuid) -> Result<bool> {
+        let groups = self
+            .groups
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        let Some(group) = groups.get(&group_id) else {
+            return Ok(false);
+        };
+        let window = match group {
+            Group::Single(window) => *window,
+            Group::Grouped(group) => {
+                let mut members = group
+                    .surviving_windows()
+                    .filter(|window| window.is_selectable());
+                match (members.next(), members.next()) {
+                    (Some(window), None) => window,
+                    _ => return Ok(false),
+                }
+            }
+        };
+        Self::activate_group_window(group, window)?;
+        Ok(true)
+    }
+
+    fn activate_group_window(group: &Group, window: WindowIdentity) -> Result<()> {
         ensure!(
-            group
-                .plan
-                .members
-                .iter()
-                .any(|member| member.window == window)
-                && group.surviving_windows().take(2).count() == 2
-                && window.is_current()?,
+            group.contains(window) && window.is_current()? && window.is_selectable(),
             "taskbar_window_unavailable"
         );
+        // Single assignments have no WITS AppUserModelID to verify.
+        let Group::Grouped(group) = group else {
+            return window.activate();
+        };
         native::with_com(|| {
             ensure!(
                 window.read_app_id()?.as_deref() == Some(group.plan.group_app_id.as_slice()),
@@ -425,6 +456,53 @@ impl TaskbarState {
             .collect()
     }
 
+    // Serialize membership edits with grouping, reconciliation, and restoration.
+    fn remove_member(&self, id: Uuid, window: WindowIdentity, directory: &Path) -> Result<()> {
+        let mut groups = self
+            .groups
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        let group = groups
+            .get_mut(&id)
+            .filter(|group| group.contains(window))
+            .context("taskbar_window_unavailable")?;
+        let remaining = match group {
+            Group::Single(_) => {
+                projects::remove_member(directory, id, window)?;
+                None
+            }
+            Group::Grouped(group) => {
+                let remaining = native::with_com(|| group.remove_member(window, directory, id))?;
+                if remaining.len() >= 2 {
+                    group.plan.members.retain(|member| member.window != window);
+                    return Ok(());
+                }
+                remaining.first().copied().filter(|_| group.saved)
+            }
+        };
+        // Dropping an active group releases the recovery worker and its journal.
+        if let Some(window) = remaining {
+            groups.insert(id, Group::Single(window));
+        } else {
+            groups.remove(&id);
+        }
+        Ok(())
+    }
+
+    // Keep grouping serialized through deletion. If Windows cannot restore the
+    // taskbar buttons, leave the saved project and recovery plan available.
+    fn delete_project(&self, id: Uuid, directory: &Path) -> Result<()> {
+        let mut groups = self
+            .groups
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+        if let Some(Group::Grouped(group)) = groups.get(&id) {
+            native::with_com(|| group.restore()).context("taskbar_project_restore_failed")?;
+        }
+        groups.remove(&id);
+        projects::delete(directory, id)
+    }
+
     // A failed restore retains its plan for a later retry. Bulk restore still
     // attempts every group so one inaccessible window does not block the rest.
     fn restore(
@@ -537,6 +615,43 @@ impl Group {
 }
 
 impl ActiveGroup {
+    // Restore the chosen window, or all members if the native group is ending.
+    // Retain the recovery snapshot until the membership edit has been saved.
+    fn remove_member(
+        &mut self,
+        window: WindowIdentity,
+        directory: &Path,
+        id: Uuid,
+    ) -> Result<Vec<WindowIdentity>> {
+        let remaining: Vec<_> = self
+            .surviving_windows()
+            .filter(|member| *member != window)
+            .collect();
+        let restoring: Vec<_> = self
+            .plan
+            .members
+            .iter()
+            .filter(|member| remaining.len() < 2 || member.window == window)
+            .cloned()
+            .collect();
+        self.plan.restore_members(&restoring)?;
+        if self.saved
+            && let Err(error) = projects::remove_member(directory, id, window)
+        {
+            let live: Vec<_> = restoring
+                .into_iter()
+                .filter(|member| member.window.is_current().unwrap_or(false))
+                .collect();
+            if let Err(rollback) =
+                Self::apply_members(&mut self.recovery, &self.plan.group_app_id, &live)
+            {
+                return Err(error.context(format!("Taskbar rollback was incomplete: {rollback:#}")));
+            }
+            return Err(error);
+        }
+        Ok(remaining)
+    }
+
     fn add_members(&mut self, additions: Vec<Member>, directory: &Path, id: Uuid) -> Result<()> {
         let mut next = RecoveryPlan {
             group_app_id: self.plan.group_app_id.clone(),
@@ -685,17 +800,24 @@ pub(crate) async fn taskbar_list_projects(app: AppHandle) -> Result<Vec<SavedPro
             .groups
             .lock()
             .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
-        Ok(projects
+        projects
             .into_iter()
             .map(|project| {
                 let active = matches!(groups.get(&project.id), Some(Group::Grouped(_)));
-                SavedProject {
+                Ok(SavedProject {
                     id: project.id,
                     name: project.name,
                     active,
-                }
+                    // Use the same opaque IDs as the live window list so the UI
+                    // can recognize windows that apps hide instead of destroying.
+                    assigned_window_ids: project
+                        .members
+                        .iter()
+                        .map(serde_json::to_string)
+                        .collect::<serde_json::Result<_>>()?,
+                })
             })
-            .collect())
+            .collect()
     })
     .await
 }
@@ -703,6 +825,16 @@ pub(crate) async fn taskbar_list_projects(app: AppHandle) -> Result<Vec<SavedPro
 #[tauri::command]
 pub(crate) async fn taskbar_create_project(app: AppHandle, name: String) -> Result<Uuid, String> {
     run(move || Ok(projects::create(&app.path().app_local_data_dir()?, &name)?.id)).await
+}
+
+// Restore any live group before removing the saved project from disk.
+#[tauri::command]
+pub(crate) async fn taskbar_delete_project(app: AppHandle, project_id: Uuid) -> Result<(), String> {
+    run(move || {
+        app.state::<TaskbarState>()
+            .delete_project(project_id, &app.path().app_local_data_dir()?)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -747,6 +879,24 @@ pub(crate) async fn taskbar_activate_member(
         let window = serde_json::from_str(&window_id)?;
         app.state::<TaskbarState>()
             .activate_member(group_id, window)
+    })
+    .await
+}
+
+// Only the workspace can remove members. The wheel can still activate them.
+#[tauri::command]
+pub(crate) async fn taskbar_remove_member(
+    app: AppHandle,
+    group_id: Uuid,
+    window_id: String,
+) -> Result<(), String> {
+    run(move || {
+        let window = serde_json::from_str(&window_id)?;
+        app.state::<TaskbarState>().remove_member(
+            group_id,
+            window,
+            &app.path().app_local_data_dir()?,
+        )
     })
     .await
 }

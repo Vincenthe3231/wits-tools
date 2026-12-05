@@ -252,13 +252,7 @@ impl Session {
             let Some(window) = window_app.get_webview_window(LABEL) else {
                 return;
             };
-            let center = POINT {
-                x: self.layout.left + self.layout.size / 2,
-                y: self.layout.top + self.layout.size / 2,
-            };
-            let placement = WorkArea::at(self.anchor)
-                .and_then(|area| area.fit(center, PICKER_WIDTH, PICKER_HEIGHT));
-            let (Some(index), Some(placement)) = (picked, placement) else {
+            let Some(index) = picked else {
                 let _ = window.hide();
                 return;
             };
@@ -273,6 +267,27 @@ impl Session {
                 )
             } else {
                 (Some(self.projects[index].id), Vec::new())
+            };
+            // Bring the only member forward while the wheel owns foreground focus.
+            // If the selection changed or activation failed, offer the picker.
+            if let Some(id) = group
+                && window_app
+                    .state::<TaskbarState>()
+                    .activate_only_member(id)
+                    .unwrap_or(false)
+            {
+                let _ = window.hide();
+                return;
+            }
+            let center = POINT {
+                x: self.layout.left + self.layout.size / 2,
+                y: self.layout.top + self.layout.size / 2,
+            };
+            let Some(placement) = WorkArea::at(self.anchor)
+                .and_then(|area| area.fit(center, PICKER_WIDTH, PICKER_HEIGHT))
+            else {
+                let _ = window.hide();
+                return;
             };
             let state = window_app.state::<WheelState>();
             state.0.picking.store(true, Relaxed);

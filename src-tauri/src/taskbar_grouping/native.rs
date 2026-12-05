@@ -350,10 +350,10 @@ mod tests {
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
     use windows_sys::w;
 
-    use super::super::TaskbarState;
     use super::super::recovery::{
         Member, RecoveryJournal, RecoveryPlan, activation_app_id, reset_missing_identity,
     };
+    use super::super::{Group, TaskbarState, projects};
     use super::{HWND, identity, with_com};
 
     // A disposable native window lets the test verify the actual Shell
@@ -385,6 +385,75 @@ mod tests {
         fn drop(&mut self) {
             unsafe { DestroyWindow(self.0) };
         }
+    }
+
+    // Deleting a single assignment frees the window without changing its
+    // native AppUserModelID. Empty projects and repeated deletes also work.
+    #[test]
+    fn deleting_saved_projects_preserves_unrelated_projects_and_window_identity()
+    -> anyhow::Result<()> {
+        with_com(|| {
+            let directory = tempfile::tempdir()?;
+            let fixture = Window::fixture();
+            let window = identity(fixture.0)?.expect("disposable window");
+            let original = window.read_app_id()?;
+            let assigned = projects::create(directory.path(), "Assigned")?;
+            let empty = projects::create(directory.path(), "Empty")?;
+            let retained = projects::create(directory.path(), "Retained")?;
+            projects::save_members(directory.path(), assigned.id, vec![window])?;
+
+            let state = TaskbarState::default();
+            state
+                .groups
+                .lock()
+                .unwrap()
+                .insert(assigned.id, Group::Single(window));
+            state.delete_project(assigned.id, directory.path())?;
+            state.delete_project(empty.id, directory.path())?;
+            state.delete_project(assigned.id, directory.path())?;
+
+            let remaining = projects::load(directory.path())?;
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0].id, retained.id);
+            assert!(state.groups.lock().unwrap().is_empty());
+            assert!(window.is_current()?);
+            assert_eq!(window.read_app_id()?, original);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn removing_last_window_keeps_the_saved_project() -> anyhow::Result<()> {
+        with_com(|| {
+            let directory = tempfile::tempdir()?;
+            let fixture = Window::fixture();
+            let window = identity(fixture.0)?.expect("disposable window");
+            let original = window.read_app_id()?;
+            let project = projects::create(directory.path(), "Assigned")?;
+            projects::save_members(directory.path(), project.id, vec![window])?;
+            let state = TaskbarState::default();
+            state
+                .groups
+                .lock()
+                .unwrap()
+                .insert(project.id, Group::Single(window));
+
+            assert!(
+                state
+                    .remove_member(Uuid::new_v4(), window, directory.path())
+                    .is_err()
+            );
+            state.remove_member(project.id, window, directory.path())?;
+
+            let saved = projects::load(directory.path())?;
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].id, project.id);
+            assert!(saved[0].members.is_empty());
+            assert!(state.groups.lock().unwrap().is_empty());
+            assert!(window.is_current()?);
+            assert_eq!(window.read_app_id()?, original);
+            Ok(())
+        })
     }
 
     #[test]

@@ -76,6 +76,7 @@ When the numeric entry permits values above the slider range, keep the exact val
 
 - Shared navigation motion lives in `src/styles/navigation-motion.css`. Pages slide 24 px over 180 ms and in-tool panels slide 14 px over 140 ms. Dashboard and Source enter from the left. Markdown Editor and Visual enter from the right. Menus and dialogs enter over 120 ms. Reduced motion disables these effects.
 - Reuse [WorkspaceIcon](src/components/ui/WorkspaceIcon.vue) for direction and disclosure controls. Arrows and chevrons use `--workspace-direction-icon-size` (16 px). Use `--workspace-icon-gap` (8 px) beside labels and size the interactive target separately.
+- Reuse [WorkspaceIcon](src/components/ui/WorkspaceIcon.vue) for generic action icons. Project-card icon buttons use 44 px targets, accessible names, and tooltips on hover and keyboard focus.
 - Use the shared `disclosure` transition for items revealed or hidden by a disclosure control. Items fade over `--motion-disclosure` (160 ms), with no animation when reduced motion is enabled.
 
 - The UI font stack is `"Segoe UI Variable", "Segoe UI", system-ui, sans-serif`. The shared `--font-code` token is `"Cascadia Mono", Consolas, monospace` and covers Source mode and code in Visual mode.

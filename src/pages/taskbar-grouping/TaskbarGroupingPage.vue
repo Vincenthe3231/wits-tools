@@ -1,12 +1,17 @@
 <!-- Lets users save named projects, choose their windows, and restore active groups. -->
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onDeactivated, ref, shallowRef } from "vue";
+import {
+  AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogOverlay, AlertDialogPortal,
+  AlertDialogRoot, AlertDialogTitle, TooltipContent, TooltipPortal, TooltipProvider, TooltipRoot, TooltipTrigger,
+} from "reka-ui";
 
 import { supportsTaskbarGrouping, taskbarGrouping, type TaskbarProject, type TaskbarWindow } from "../../api/taskbar-grouping";
 import AppSwitch from "../../components/ui/AppSwitch.vue";
 import Card from "../../components/ui/Card.vue";
 import CardContent from "../../components/ui/CardContent.vue";
 import CardHeader from "../../components/ui/CardHeader.vue";
+import StatusPulse from "../../components/ui/StatusPulse.vue";
 import ToolFieldCard from "../../components/ui/ToolFieldCard.vue";
 import WorkspaceIcon from "../../components/ui/WorkspaceIcon.vue";
 import { useActiveToolCard } from "../../composables/use-active-tool-card";
@@ -18,17 +23,18 @@ import { useTaskbarWindowPicker } from "../../composables/use-taskbar-window-pic
 defineOptions({ name: "TaskbarGroupingPage" });
 const supported = supportsTaskbarGrouping();
 const workspace = ref<HTMLElement>();
-const { openPicker } = useTaskbarWindowPicker();
+const { openRemovalPicker } = useTaskbarWindowPicker();
 useActiveToolCard(workspace);
 
 const availableHeading = ref<HTMLHeadingElement>();
 const groupedHeading = ref<HTMLHeadingElement>();
 const projects = shallowRef<TaskbarProject[]>([]);
 const windows = shallowRef<TaskbarWindow[]>([]);
+const hasWindowSnapshot = ref(false);
 const projectName = ref("");
 const selectedProjectId = ref<string>();
 const selectedIds = ref<string[]>([]);
-const pending = ref<"refresh" | "create" | "group" | "restore" | null>(null);
+const pending = ref<"refresh" | "create" | "group" | "restore" | "delete" | null>(null);
 const refreshError = ref(false);
 const projectRefreshError = ref(false);
 const wheelEnabled = ref(false);
@@ -36,6 +42,9 @@ const wheelBusy = ref(false);
 const wheelError = ref("");
 const nameError = ref("");
 const actionError = ref<{ action: "group" | "restore"; message: string }>();
+const projectToDelete = shallowRef<TaskbarProject>();
+const deleteError = ref("");
+let deleteTrigger: HTMLButtonElement | undefined;
 let visible = false;
 let liveRefresh: ReturnType<typeof setInterval> | undefined;
 let liveReadPending = false;
@@ -49,8 +58,16 @@ const availableWindows = computed(() => windows.value.filter((window) => !window
 // Include saved projects even when there are no live members. Retain restore
 // controls for anonymous groups that may have been created through older callers.
 const projectGroups = computed(() => {
+  // A window hidden to the tray may keep its native identity while leaving this list.
+  const openIds = new Set(windows.value.map((window) => window.id));
   const groups = new Map(projects.value.map((project) =>
-    [project.id, { ...project, members: [] as TaskbarWindow[] }]
+    [project.id, {
+      ...project,
+      closedWindowCount: hasWindowSnapshot.value
+        ? project.assignedWindowIds.filter((id) => !openIds.has(id)).length
+        : 0,
+      members: [] as TaskbarWindow[],
+    }]
   ));
   for (const window of windows.value) {
     if (!window.groupId) continue;
@@ -58,6 +75,8 @@ const projectGroups = computed(() => {
       id: window.groupId,
       name: "Untitled group",
       active: window.grouped,
+      assignedWindowIds: [],
+      closedWindowCount: 0,
       members: [],
     };
     group.members.push(window);
@@ -66,6 +85,7 @@ const projectGroups = computed(() => {
   }
   return Array.from(groups.values());
 });
+const savedProjectIds = computed(() => new Set(projects.value.map((project) => project.id)));
 const selectedProject = computed(() => projectGroups.value.find((project) =>
   project.id === selectedProjectId.value
 ));
@@ -84,6 +104,7 @@ async function loadWindows() {
       (left, right) => left.title.localeCompare(right.title)
         || (left.appName ?? "").localeCompare(right.appName ?? ""),
     );
+    hasWindowSnapshot.value = true;
     const availableIds = new Set(availableWindows.value.filter((window) => !window.elevated).map((window) => window.id));
     selectedIds.value = selectedIds.value.filter((id) => availableIds.has(id));
     refreshError.value = false;
@@ -252,6 +273,104 @@ function restore(groupId?: string) {
     "Could not restore every taskbar button. Try Restore all taskbar buttons again.",
   );
 }
+
+// Keep the confirmation open on failure so the same project can be retried.
+async function deleteProject() {
+  const project = projectToDelete.value;
+  if (!project || pending.value) return;
+  pending.value = "delete";
+  windowsRead++;
+  projectsRead++;
+  deleteError.value = "";
+  try {
+    await taskbarGrouping.deleteProject(project.id);
+    if (selectedProjectId.value === project.id) {
+      selectedProjectId.value = undefined;
+      selectedIds.value = [];
+    }
+    projects.value = projects.value.filter(({ id }) => id !== project.id);
+    windows.value = windows.value.map((window) => window.groupId === project.id
+      ? { ...window, groupId: null, grouped: false }
+      : window);
+    deleteTrigger = undefined;
+    projectToDelete.value = undefined;
+    notify({ severity: "success", title: `Deleted ${project.name}` });
+  } catch (error) {
+    deleteError.value = typeof error === "string" && error.startsWith("taskbar_project_restore_failed")
+      ? "Windows could not restore the project's taskbar buttons. Try again."
+      : "Could not delete the saved project. Try again.";
+  } finally {
+    await Promise.all([loadWindows(), loadProjects()]);
+    pending.value = null;
+  }
+}
+
+// Give each icon a tooltip and a project-specific accessible name.
+type ProjectAction = {
+  icon: InstanceType<typeof WorkspaceIcon>["$props"]["name"];
+  label: string;
+  name: string;
+  visible: boolean;
+  disabled: boolean;
+  dialog?: boolean;
+  pressed?: boolean;
+  run: (trigger: HTMLButtonElement) => void;
+};
+
+function projectActions(group: (typeof projectGroups.value)[number]): ProjectAction[] {
+  const choosing = selectedProjectId.value === group.id;
+  const chooseLabel = group.members.length ? "Add windows" : "Choose windows";
+  return [
+    {
+      icon: "remove-window",
+      label: "Remove windows",
+      name: `Remove windows from ${group.name}`,
+      visible: group.members.length > 0,
+      disabled: pending.value !== null,
+      dialog: true,
+      run: (trigger: HTMLButtonElement) => openRemovalPicker(group.id, trigger, groupedHeading.value),
+    },
+    {
+      icon: "add-window",
+      label: choosing ? "Choosing windows" : chooseLabel,
+      name: group.members.length ? `Add windows to ${group.name}` : `Choose windows for ${group.name}`,
+      visible: true,
+      disabled: pending.value !== null || projectRefreshError.value,
+      pressed: choosing,
+      run: () => chooseProject(group.id),
+    },
+    {
+      icon: group.active ? "restore-windows" : "clear-assignment",
+      label: group.active ? "Restore group" : "Clear assignment",
+      name: group.active ? `Restore taskbar buttons for ${group.name}` : `Clear assignment for ${group.name}`,
+      visible: group.active || group.members.length > 0 || group.closedWindowCount > 0,
+      disabled: pending.value !== null,
+      run: () => restore(group.id),
+    },
+    {
+      icon: "trash",
+      label: "Delete project",
+      name: `Delete project ${group.name}`,
+      visible: savedProjectIds.value.has(group.id),
+      disabled: pending.value !== null || projectRefreshError.value,
+      dialog: true,
+      run: (trigger: HTMLButtonElement) => {
+        deleteError.value = "";
+        deleteTrigger = trigger;
+        projectToDelete.value = group;
+      },
+    },
+  ];
+}
+
+// Return to the trigger on cancel and to Projects if the card has disappeared.
+function restoreDeleteFocus() {
+  if (visible) {
+    const target = deleteTrigger?.isConnected ? deleteTrigger : groupedHeading.value;
+    target?.focus();
+  }
+  deleteTrigger = undefined;
+}
 </script>
 
 <template>
@@ -274,7 +393,7 @@ function restore(groupId?: string) {
         <ToolFieldCard
           v-else
           title="Project wheel"
-          description="Hold the right mouse button still for a quarter second, then point to a project and release."
+          description="Hold the right mouse button still for a quarter second, then point to a project and release. Projects appear when they have an assigned open window."
         >
           <AppSwitch
             label="Enable desktop gesture"
@@ -351,42 +470,49 @@ function restore(groupId?: string) {
                   Uses its normal taskbar button
                 </p>
                 <ul v-if="group.members.length" class="tool-card-description">
-                  <li v-for="member in group.members" :key="member.id">
-                    {{ member.title }}<template v-if="member.appName"> ({{ member.appName }})</template>
+                  <li v-for="member in group.members" :key="member.id" class="taskbar-project-window">
+                    <StatusPulse />
+                    <span>{{ member.title }}<template v-if="member.appName"> ({{ member.appName }})</template></span>
                   </li>
                 </ul>
-                <p v-else class="tool-card-description">
+                <p v-if="group.closedWindowCount" class="taskbar-project-window tool-card-description">
+                  <StatusPulse tone="error" />
+                  <span>
+                    {{ group.closedWindowCount }} {{ group.closedWindowCount === 1 ? "assigned window is closed or hidden" : "assigned windows are closed or hidden" }}
+                  </span>
+                </p>
+                <p v-else-if="!group.members.length" class="tool-card-description">
                   {{ group.active ? "Windows are grouped" : "No windows grouped" }}
                 </p>
               </div>
-              <div class="flex flex-wrap gap-2">
-                <button
-                  v-if="group.active && group.members.length >= 2"
-                  type="button"
-                  aria-haspopup="dialog"
-                  :aria-label="`Switch windows in ${group.name}`"
-                  @click="openPicker(group.id, $event.currentTarget as HTMLButtonElement)"
-                >
-                  Switch windows
-                </button>
-                <button
-                  type="button"
-                  :aria-label="group.active ? `Add windows to ${group.name}` : `Choose windows for ${group.name}`"
-                  :aria-pressed="selectedProjectId === group.id"
-                  :disabled="pending !== null || projectRefreshError"
-                  @click="chooseProject(group.id)"
-                >
-                  {{ selectedProjectId === group.id ? "Choosing windows" : group.active ? "Add windows" : "Choose windows" }}
-                </button>
-                <button
-                  v-if="group.active || group.members.length"
-                  type="button"
-                  :disabled="pending !== null"
-                  @click="restore(group.id)"
-                >
-                  {{ group.active ? "Restore group" : "Clear assignment" }}
-                </button>
-              </div>
+              <!-- Keep compact card actions labeled on hover and keyboard focus. -->
+              <TooltipProvider :delay-duration="240">
+                <div class="flex flex-wrap gap-2">
+                  <template v-for="action in projectActions(group)" :key="action.icon">
+                    <TooltipRoot v-if="action.visible">
+                      <TooltipTrigger as-child>
+                        <button
+                          type="button"
+                          class="taskbar-icon-action"
+                          :class="{ 'taskbar-danger': action.icon === 'trash' }"
+                          :aria-label="action.name"
+                          :aria-haspopup="action.dialog ? 'dialog' : undefined"
+                          :aria-pressed="action.pressed"
+                          :disabled="action.disabled"
+                          @click="action.run($event.currentTarget as HTMLButtonElement)"
+                        >
+                          <WorkspaceIcon :name="action.icon" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipPortal>
+                        <TooltipContent class="workspace-sidebar-tooltip" :side-offset="6">
+                          {{ action.label }}
+                        </TooltipContent>
+                      </TooltipPortal>
+                    </TooltipRoot>
+                  </template>
+                </div>
+              </TooltipProvider>
             </Card>
           </ul>
         </CardContent>
@@ -473,6 +599,41 @@ function restore(groupId?: string) {
         </Card>
       </form>
     </div>
+
+    <!-- Confirm permanent removal separately from clearing a window assignment. -->
+    <AlertDialogRoot
+      :open="!!projectToDelete"
+      @update:open="(open) => { if (!open && pending !== 'delete') projectToDelete = undefined; }"
+    >
+      <AlertDialogPortal>
+        <AlertDialogOverlay class="taskbar-delete-overlay" />
+        <AlertDialogContent
+          class="taskbar-delete-dialog"
+          :aria-busy="pending === 'delete'"
+          @close-auto-focus.prevent="restoreDeleteFocus"
+        >
+          <AlertDialogTitle class="font-semibold">Delete {{ projectToDelete?.name }}?</AlertDialogTitle>
+          <AlertDialogDescription class="tool-card-description">
+            This removes the saved project and its window assignments. Any grouped windows return to their normal
+            taskbar buttons and stay open.
+          </AlertDialogDescription>
+          <p v-if="deleteError" class="taskbar-error" role="alert">{{ deleteError }}</p>
+          <div class="flex flex-wrap justify-end gap-2">
+            <AlertDialogCancel as-child>
+              <button type="button" :disabled="pending === 'delete'">Cancel</button>
+            </AlertDialogCancel>
+            <button
+              type="button"
+              class="taskbar-danger"
+              :aria-disabled="pending !== null"
+              @click="deleteProject"
+            >
+              {{ pending === "delete" ? "Deleting…" : "Delete project" }}
+            </button>
+          </div>
+        </AlertDialogContent>
+      </AlertDialogPortal>
+    </AlertDialogRoot>
   </main>
 </template>
 
@@ -528,6 +689,60 @@ function restore(groupId?: string) {
   height: var(--workspace-direction-icon-size);
 }
 
+/* Match the workspace icon weight and keep a full-size interaction target. */
+.taskbar-icon-action {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  padding: 0;
+}
+
+.taskbar-icon-action svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.taskbar-danger {
+  color: var(--status-error-text);
+}
+
+.taskbar-danger:hover:not(:disabled) {
+  background: var(--status-error-surface);
+  color: var(--status-error-text);
+}
+
+.taskbar-danger[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Keep the confirmation above the workspace and within the desktop viewport. */
+.taskbar-delete-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgb(12 23 18 / 0.48);
+}
+
+.taskbar-delete-dialog {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  z-index: 71;
+  display: grid;
+  gap: 0.75rem;
+  transform: translate(-50%, -50%);
+  width: min(28rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 1rem;
+  border: 1px solid var(--surface-selected);
+  border-radius: 1rem;
+  background: var(--surface-editor);
+  color: var(--text-primary);
+}
+
 /* Wrap long native titles, and make the full row a checkbox label. */
 .taskbar-window-label,
 .taskbar-group-members {
@@ -535,6 +750,13 @@ function restore(groupId?: string) {
   gap: 0.125rem;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* Keep wrapped titles aligned after the open-window indicator. */
+.taskbar-project-window {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.375rem;
 }
 
 .taskbar-options .taskbar-option {

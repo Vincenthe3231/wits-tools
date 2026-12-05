@@ -143,7 +143,9 @@ function navigate(event: KeyboardEvent) {
         <kbd class="wheel-shortcut" aria-hidden="true">{{ index + 1 }}</kbd>
         <span class="wheel-project-name">{{ sector.name }}</span>
       </span>
-      <span class="wheel-count">{{ sector.count }} {{ sector.overflow ? "projects" : "windows" }}</span>
+      <span class="wheel-count">
+        {{ sector.count }} {{ sector.overflow ? "projects" : sector.count === 1 ? "window" : "windows" }}
+      </span>
     </button>
   </main>
 </template>

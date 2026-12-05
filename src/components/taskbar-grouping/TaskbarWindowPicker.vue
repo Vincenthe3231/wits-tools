@@ -1,12 +1,16 @@
-<!-- Lists live project members and lets the user bring one window forward. -->
+<!-- Lists live project members for switching or removing an assignment. -->
 <script setup lang="ts">
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
-import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from "reka-ui";
+import {
+  DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle,
+  TooltipContent, TooltipPortal, TooltipProvider, TooltipRoot, TooltipTrigger,
+} from "reka-ui";
 
 import { taskbarGrouping, type TaskbarProject, type TaskbarWindow } from "../../api/taskbar-grouping";
 import { useTaskbarWindowPicker } from "../../composables/use-taskbar-window-picker";
 import AppScrollArea from "../ui/AppScrollArea.vue";
+import WorkspaceIcon from "../ui/WorkspaceIcon.vue";
 
 const props = defineProps<{ desktop?: boolean }>();
 const emit = defineEmits<{ dismissed: [] }>();
@@ -14,7 +18,8 @@ const { request, openPicker, closePicker } = useTaskbarWindowPicker();
 const busy = ref(false);
 const loading = ref(true);
 const loadError = ref(false);
-const activationError = ref("");
+const actionError = ref("");
+const removalStatus = ref("");
 const windows = shallowRef<TaskbarWindow[]>([]);
 const projects = shallowRef<TaskbarProject[]>([]);
 const heading = ref<HTMLElement>();
@@ -23,14 +28,17 @@ const headingId = useId();
 const overflowGroup = ref<string>();
 const activeGroup = computed(() => request.value?.groupId ?? overflowGroup.value);
 const inOverflow = computed(() => !!request.value?.overflow?.length && !activeGroup.value);
+const removing = computed(() => !!request.value?.remove);
 let restoreFocus: HTMLElement | undefined;
+let fallbackFocus: HTMLElement | undefined;
+let windowRevision = 0;
 
 const groups = computed(() => {
   const names = new Map(projects.value.map((project) => [project.id, project.name]));
   const byGroup = new Map<string, TaskbarWindow[]>();
   const overflow = request.value?.overflow;
   for (const window of windows.value) {
-    if (!window.grouped || !window.groupId) continue;
+    if (!window.groupId) continue;
     if (activeGroup.value && activeGroup.value !== window.groupId) continue;
     if (overflow?.length && !overflow.includes(window.groupId)) continue;
     const members = byGroup.get(window.groupId) ?? [];
@@ -43,13 +51,21 @@ const groups = computed(() => {
     members: members.sort((left, right) => left.title.localeCompare(right.title)
       || (left.appName ?? "").localeCompare(right.appName ?? "")
       || left.id.localeCompare(right.id)),
-  })).filter((group) => group.members.length >= 2)
-    .sort((left, right) => left.name.localeCompare(right.name));
+  })).sort((left, right) => left.name.localeCompare(right.name));
 });
 const title = computed(() =>
   projects.value.find((project) => project.id === activeGroup.value)?.name
     ?? (inOverflow.value ? "More projects" : "Switch project windows"),
 );
+// Number windows in the same order as keyboard traversal, including across projects.
+const windowNumbers = computed(() => new Map(
+  groups.value.flatMap((group) => group.members).map((member, index) => [member.id, index + 1]),
+));
+
+function windowShortcut(id: string) {
+  const number = windowNumbers.value.get(id);
+  return number && number <= 9 ? String(number) : undefined;
+}
 
 let disposed = false;
 let unlisten: (() => void) | undefined;
@@ -77,17 +93,24 @@ function memberButtons() {
   return Array.from(list.value?.querySelectorAll<HTMLButtonElement>("[data-taskbar-member]") ?? []);
 }
 
+// A card can lose its removal control when the last assigned window is removed.
+function restorePickerFocus() {
+  (restoreFocus?.isConnected ? restoreFocus : fallbackFocus)?.focus();
+}
+
 watch(request, (opened, previous, onCleanup) => {
   if (!opened) {
     if (previous && props.desktop) emit("dismissed");
     return;
   }
   restoreFocus = opened.returnFocus;
+  fallbackFocus = opened.fallbackFocus;
   overflowGroup.value = undefined;
   loading.value = true;
   loadError.value = false;
   busy.value = false;
-  activationError.value = "";
+  actionError.value = "";
+  removalStatus.value = "";
   windows.value = [];
   projects.value = [];
   let readPending = false;
@@ -95,12 +118,13 @@ watch(request, (opened, previous, onCleanup) => {
   async function refresh() {
     if (readPending || busy.value) return;
     readPending = true;
+    const revision = windowRevision;
     try {
       const [nextWindows, nextProjects] = await Promise.all([
         taskbarGrouping.listWindows(),
         loadProjects ? taskbarGrouping.listProjects().catch(() => undefined) : undefined,
       ]);
-      if (request.value !== opened || busy.value) return;
+      if (request.value !== opened || busy.value || windowRevision !== revision) return;
       const active = document.activeElement;
       const previousIndex = memberButtons().findIndex((button) => button === active);
       windows.value = nextWindows;
@@ -113,12 +137,12 @@ watch(request, (opened, previous, onCleanup) => {
       await nextTick();
       if (request.value !== opened) return;
       const buttons = memberButtons();
-      if (document.activeElement === heading.value) buttons[0]?.focus();
+      if (document.activeElement === heading.value && !removing.value) buttons[0]?.focus();
       else if (previousIndex !== -1 && active && !active.isConnected) {
         (buttons[Math.min(previousIndex, buttons.length - 1)] ?? heading.value)?.focus();
       }
     } catch {
-      if (request.value === opened) {
+      if (request.value === opened && windowRevision === revision) {
         loadError.value = true;
         loading.value = false;
       }
@@ -133,6 +157,16 @@ watch(request, (opened, previous, onCleanup) => {
 
 function navigate(event: KeyboardEvent) {
   const buttons = memberButtons();
+  // Numeric shortcuts switch windows only and work from anywhere in the dialog.
+  if (!removing.value && !inOverflow.value && /^[1-9]$/.test(event.key)
+    && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    const button = buttons[Number(event.key) - 1];
+    if (button) {
+      event.preventDefault();
+      if (!busy.value && !event.repeat) button.click();
+    }
+    return;
+  }
   const index = buttons.findIndex((button) => button === event.target);
   if (index === -1) return;
   const target = {
@@ -147,8 +181,14 @@ function navigate(event: KeyboardEvent) {
 }
 
 async function chooseOverflowProject(id?: string) {
+  if (busy.value) return;
+  const members = groups.value.find((group) => group.id === id)?.members;
+  if (id && members?.length === 1) {
+    await activate(id, members[0].id);
+    return;
+  }
   overflowGroup.value = id;
-  activationError.value = "";
+  actionError.value = "";
   await nextTick();
   (memberButtons()[0] ?? heading.value)?.focus();
 }
@@ -157,7 +197,7 @@ async function activate(groupId: string, windowId: string) {
   const opened = request.value;
   if (!opened || busy.value) return;
   busy.value = true;
-  activationError.value = "";
+  actionError.value = "";
   try {
     await taskbarGrouping.activateMember(groupId, windowId);
     if (request.value === opened) {
@@ -166,9 +206,39 @@ async function activate(groupId: string, windowId: string) {
     }
   } catch (error) {
     if (request.value !== opened) return;
-    activationError.value = error === "taskbar_window_unavailable"
-      ? "This window is no longer available in the project. Choose another window."
+    actionError.value = error === "taskbar_window_unavailable"
+      ? "This window is no longer available in the project."
       : "Windows could not bring this window forward. Try again or use Alt+Tab.";
+  } finally {
+    if (request.value === opened) busy.value = false;
+  }
+}
+
+// Keep the dialog open for further removals and restore focus to the next row.
+async function remove(groupId: string, member: TaskbarWindow) {
+  const opened = request.value;
+  if (!opened?.remove || busy.value) return;
+  const buttons = memberButtons();
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  busy.value = true;
+  windowRevision++;
+  actionError.value = "";
+  removalStatus.value = "";
+  try {
+    await taskbarGrouping.removeMember(groupId, member.id);
+    if (request.value !== opened) return;
+    windows.value = windows.value.filter((window) => window.id !== member.id);
+    removalStatus.value = `Removed ${member.title} from the project.`;
+    if (!groups.value.length) restoreFocus = undefined;
+    await nextTick();
+    if (request.value !== opened) return;
+    const remaining = memberButtons();
+    (remaining[Math.max(0, Math.min(index, remaining.length - 1))] ?? heading.value)?.focus();
+  } catch (error) {
+    if (request.value !== opened) return;
+    actionError.value = error === "taskbar_window_unavailable"
+      ? "This window is no longer in the project."
+      : "Could not remove this window from the project. Try again.";
   } finally {
     if (request.value === opened) busy.value = false;
   }
@@ -176,65 +246,105 @@ async function activate(groupId: string, windowId: string) {
 </script>
 
 <template>
-  <DialogRoot :open="!!request" @update:open="(open) => { if (!open) closePicker(); }">
+  <DialogRoot :open="!!request" @update:open="(open) => { if (!open && (!removing || !busy)) closePicker(); }">
     <DialogPortal>
       <DialogOverlay v-if="!desktop" class="taskbar-member-overlay" />
       <DialogContent
         class="taskbar-member-dialog"
         :class="{ 'taskbar-member-desktop': desktop }"
+        @keydown="navigate"
         @open-auto-focus.prevent="heading?.focus()"
-        @close-auto-focus.prevent="restoreFocus?.focus()"
+        @close-auto-focus.prevent="restorePickerFocus"
       >
         <header class="taskbar-member-header">
           <div>
             <DialogTitle as-child>
-              <h2 ref="heading" tabindex="-1" class="font-semibold">{{ title }}</h2>
+              <h2 ref="heading" tabindex="-1" class="font-semibold">
+                {{ removing ? `Remove windows from ${title}` : title }}
+              </h2>
             </DialogTitle>
             <DialogDescription class="tool-card-description">
-              {{ inOverflow ? "Choose a project." : "Choose a window to bring forward." }}
+              {{ removing ? "Use the trash icon to remove a window from this project. The window stays open."
+                : inOverflow ? "Choose a project." : "Press 1–9 to switch, or use the arrow keys and Enter." }}
             </DialogDescription>
           </div>
-          <DialogClose as-child><button type="button">Close</button></DialogClose>
+          <DialogClose as-child><button type="button" :disabled="removing && busy">Close</button></DialogClose>
         </header>
         <AppScrollArea class="taskbar-member-scroll">
           <div class="taskbar-member-body">
-            <p v-if="activationError" class="taskbar-member-error" role="alert">{{ activationError }}</p>
+            <p v-if="actionError" class="taskbar-member-error" role="alert">{{ actionError }}</p>
+            <p v-if="removing" class="sr-only" role="status">{{ removalStatus }}</p>
             <div v-if="overflowGroup">
               <button type="button" @click="chooseOverflowProject()">Back to projects</button>
             </div>
             <p v-if="loading" class="tool-card-description" role="status">Looking for project windows…</p>
             <p v-else-if="loadError" class="taskbar-member-error" role="alert">Could not read project windows. Retrying…</p>
-            <div v-show="groups.length" ref="list" class="taskbar-member-list" @keydown="navigate">
+            <div v-show="groups.length" ref="list" class="taskbar-member-list">
               <ul v-if="inOverflow">
                 <li v-for="group in groups" :key="group.id">
                   <button type="button" data-taskbar-member @click="chooseOverflowProject(group.id)">
                     <span class="font-medium">{{ group.name }}</span>
-                    <span class="tool-card-description">{{ group.members.length }} open windows</span>
+                    <span class="tool-card-description">
+                      {{ group.members.length }} {{ group.members.length === 1 ? "open window" : "open windows" }}
+                    </span>
                   </button>
                 </li>
               </ul>
               <section v-for="group in inOverflow ? [] : groups" :key="group.id" :aria-labelledby="`${headingId}-${group.id}`">
                 <h3 :id="`${headingId}-${group.id}`" class="taskbar-member-group font-semibold">
                   <template v-if="!activeGroup">{{ group.name }} · </template>
-                  {{ group.members.length }} open windows
+                  {{ group.members.length }} {{ group.members.length === 1 ? "open window" : "open windows" }}
                 </h3>
                 <ul>
                   <li v-for="member in group.members" :key="member.id">
+                    <div v-if="removing" class="taskbar-remove-row">
+                      <div class="taskbar-remove-label">
+                        <span class="font-medium">{{ member.title }}</span>
+                        <span v-if="member.appName" class="tool-card-description">{{ member.appName }}</span>
+                      </div>
+                      <TooltipProvider :delay-duration="240">
+                        <TooltipRoot>
+                          <TooltipTrigger as-child>
+                            <button
+                              type="button"
+                              class="taskbar-remove-button"
+                              data-taskbar-member
+                              :aria-label="`Remove ${member.title} from ${group.name}`"
+                              :aria-disabled="busy || undefined"
+                              @click="remove(group.id, member)"
+                            >
+                              <WorkspaceIcon name="trash" />
+                            </button>
+                          </TooltipTrigger>
+                          <TooltipPortal>
+                            <TooltipContent class="workspace-sidebar-tooltip taskbar-remove-tooltip" :side-offset="6">
+                              Remove from project
+                            </TooltipContent>
+                          </TooltipPortal>
+                        </TooltipRoot>
+                      </TooltipProvider>
+                    </div>
                     <button
+                      v-else
                       type="button"
+                      class="taskbar-numbered-window"
                       data-taskbar-member
                       :aria-disabled="busy || undefined"
+                      :aria-keyshortcuts="windowShortcut(member.id)"
                       @click="activate(group.id, member.id)"
                     >
-                      <span class="font-medium">{{ member.title }}</span>
-                      <span v-if="member.appName" class="tool-card-description">{{ member.appName }}</span>
+                      <kbd class="taskbar-window-index" aria-hidden="true">{{ windowNumbers.get(member.id) }}</kbd>
+                      <span class="taskbar-window-name">
+                        <span class="font-medium">{{ member.title }}</span>
+                        <span v-if="member.appName" class="tool-card-description">{{ member.appName }}</span>
+                      </span>
                     </button>
                   </li>
                 </ul>
               </section>
             </div>
             <p v-if="!loading && !loadError && !groups.length" class="tool-card-description" role="status">
-              No projects with two or more open windows.
+              {{ removing ? "This project has no assigned open windows." : "No project windows are currently available." }}
             </p>
           </div>
         </AppScrollArea>
@@ -342,6 +452,64 @@ async function activate(groupId: string, windowId: string) {
 
 .taskbar-member-list button:is(:hover, :focus-visible) {
   background: var(--surface-selected);
+}
+
+/* Keep the shortcut number visible alongside wrapped window titles. */
+.taskbar-member-list .taskbar-numbered-window {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.625rem;
+}
+
+.taskbar-window-index {
+  min-width: 1.5rem;
+  padding-inline: 0.25rem;
+  border: 1px solid var(--text-muted);
+  border-radius: 0.3rem;
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.taskbar-window-name {
+  display: grid;
+  gap: 0.125rem;
+}
+
+/* Keep the window name readable and the removal target aligned at the row end. */
+.taskbar-remove-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.375rem 0.25rem 0.875rem;
+  border-radius: 0.75rem;
+  background: var(--surface-toolbar);
+}
+
+.taskbar-remove-label {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.taskbar-member-list .taskbar-remove-button {
+  width: 44px;
+  place-items: center;
+  padding: 0;
+  color: var(--status-error-text);
+}
+
+.taskbar-remove-button svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.taskbar-remove-button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.taskbar-remove-tooltip {
+  z-index: 72;
 }
 
 .taskbar-member-error {

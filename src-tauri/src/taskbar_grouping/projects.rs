@@ -60,6 +60,18 @@ pub(super) fn create(directory: &Path, name: &str) -> Result<Project> {
     projects.pop().context("The new project was not saved.")
 }
 
+// Remove only the target entry and make a retry after a completed delete safe.
+pub(super) fn delete(directory: &Path, id: Uuid) -> Result<()> {
+    let _lock = lock(directory)?;
+    let mut projects = load(directory)?;
+    let previous_count = projects.len();
+    projects.retain(|project| project.id != id);
+    if projects.len() != previous_count {
+        save(directory, &projects)?;
+    }
+    Ok(())
+}
+
 pub(super) fn save_members(directory: &Path, id: Uuid, members: Vec<WindowIdentity>) -> Result<()> {
     let _lock = lock(directory)?;
     let mut projects = load(directory)?;
@@ -71,6 +83,18 @@ pub(super) fn save_members(directory: &Path, id: Uuid, members: Vec<WindowIdenti
         project.members.retain(|window| !members.contains(window));
     }
     projects[index].members = members;
+    save(directory, &projects)
+}
+
+// Forget one exact window while retaining the project's name and other assignments.
+pub(super) fn remove_member(directory: &Path, id: Uuid, window: WindowIdentity) -> Result<()> {
+    let _lock = lock(directory)?;
+    let mut projects = load(directory)?;
+    let project = projects
+        .iter_mut()
+        .find(|project| project.id == id)
+        .context("The selected taskbar project no longer exists.")?;
+    project.members.retain(|member| *member != window);
     save(directory, &projects)
 }
 

@@ -5,7 +5,8 @@ defineProps<{
   name: "brand" | "home" | "document" | "search" | "arrow" | "sun" | "theme" | "sidebar" | "globe" | "trash" | "lock" | "reload"
     | "new-document" | "folder" | "chevron" | "list" | "grid" | "more" | "pin" | "visual-document" | "house"
     | "pointer" | "pan" | "note" | "text" | "mind-map" | "flowchart" | "connector"
-    | "line" | "line-connector" | "elbow-connector" | "curve-connector";
+    | "line" | "line-connector" | "elbow-connector" | "curve-connector"
+    | "remove-window" | "add-window" | "restore-windows" | "clear-assignment";
 }>();
 </script>
 
@@ -56,6 +57,11 @@ defineProps<{
     <path v-else-if="name === 'arrow'" d="M5 12h14m-6-6 6 6-6 6" />
     <path v-else-if="name === 'reload'" d="M20 6v5h-5m4.3-1.1a7.5 7.5 0 1 0 .1 4.8" />
     <path v-else-if="name === 'trash'" d="M4 7h16m-14 0 1 13h10l1-13M9 7V4h6v3m-5 3v7m4-7v7" />
+    <!-- Use distinct outlines for selecting, adding, and releasing project windows. -->
+    <path v-else-if="name === 'remove-window'" d="M12 19H4V5h16v6M4 9h16m-7 8h8" />
+    <path v-else-if="name === 'add-window'" d="M12 19H4V5h16v6M4 9h16m-3 4v8m-4-4h8" />
+    <path v-else-if="name === 'restore-windows'" d="M9 4H4v5m0-5 6 6m5 10h5v-5m0 5-6-6" />
+    <path v-else-if="name === 'clear-assignment'" d="M12 19H4V5h16v6M4 9h16m-6 5 6 6m0-6-6 6" />
     <!-- Match the other workspace shortcuts with a line icon for Vault. -->
     <path v-else-if="name === 'lock'" d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zm7 5v2" />
     <!-- Use the shared outline style for the Crawler shortcut. -->

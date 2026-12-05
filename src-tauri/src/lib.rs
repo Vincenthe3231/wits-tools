@@ -31,8 +31,10 @@ pub fn run() {
         taskbar_grouping::taskbar_list_windows,
         taskbar_grouping::taskbar_list_projects,
         taskbar_grouping::taskbar_create_project,
+        taskbar_grouping::taskbar_delete_project,
         taskbar_grouping::taskbar_apply_group,
         taskbar_grouping::taskbar_activate_member,
+        taskbar_grouping::taskbar_remove_member,
         taskbar_grouping::taskbar_restore_group,
         taskbar_grouping::taskbar_restore_all,
         taskbar_grouping::taskbar_finish_close,
@@ -145,8 +147,10 @@ pub fn run() {
                 "taskbar_list_windows"
                 | "taskbar_list_projects"
                 | "taskbar_create_project"
+                | "taskbar_delete_project"
                 | "taskbar_apply_group"
                 | "taskbar_activate_member"
+                | "taskbar_remove_member"
                 | "taskbar_restore_group"
                 | "taskbar_restore_all"
                 | "taskbar_wheel_setting"

@@ -12,7 +12,7 @@ export type TaskbarWindow = {
 };
 
 // Saved project IDs survive across application sessions and window changes.
-export type TaskbarProject = { id: string; name: string; active: boolean };
+export type TaskbarProject = { id: string; name: string; active: boolean; assignedWindowIds: string[] };
 
 // Keep the editor and close handler on the same Windows capability check.
 export function supportsTaskbarGrouping() {
@@ -23,10 +23,13 @@ export const taskbarGrouping = {
   listWindows: () => invoke<TaskbarWindow[]>("taskbar_list_windows"),
   listProjects: () => invoke<TaskbarProject[]>("taskbar_list_projects"),
   createProject: (name: string) => invoke<string>("taskbar_create_project", { name }),
+  deleteProject: (projectId: string) => invoke<void>("taskbar_delete_project", { projectId }),
   applyGroup: (windowIds: string[], projectId?: string) =>
     invoke<string>("taskbar_apply_group", { windowIds, projectId }),
   activateMember: (groupId: string, windowId: string) =>
     invoke<void>("taskbar_activate_member", { groupId, windowId }),
+  removeMember: (groupId: string, windowId: string) =>
+    invoke<void>("taskbar_remove_member", { groupId, windowId }),
   restoreGroup: (groupId: string) =>
     invoke<void>("taskbar_restore_group", { groupId }),
   restoreAll: () => invoke<void>("taskbar_restore_all"),
