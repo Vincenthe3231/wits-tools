@@ -3,6 +3,7 @@
 import { nextTick, ref } from "vue";
 
 import type { BrowserTab } from "../../api/browser";
+import AppScrollArea from "../ui/AppScrollArea.vue";
 import AppTabList from "../AppTabList.vue";
 
 const props = defineProps<{
@@ -46,7 +47,7 @@ function label(tab: BrowserTab) {
 <template>
   <div ref="strip" class="browser-tab-strip">
     <!-- Let the tab row clip the animation inside the independently scrollable strip. -->
-    <div class="browser-tab-scroll">
+    <AppScrollArea class="browser-tab-scroll" orientation="horizontal">
       <AppTabList class="browser-tab-list" role="tablist" aria-label="Browser tabs">
         <div
           v-for="tab in tabs"
@@ -79,7 +80,7 @@ function label(tab: BrowserTab) {
           >×</button>
         </div>
       </AppTabList>
-    </div>
+    </AppScrollArea>
     <button class="browser-button browser-new-tab" type="button" aria-label="New tab" title="New tab" :disabled="pending" @click="emit('create')">+</button>
   </div>
 </template>

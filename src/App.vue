@@ -17,6 +17,7 @@ import { useWindowClose } from "./composables/use-window-close";
 import { useEditorLibrary } from "./composables/editor/use-editor-library";
 import WorkspaceAppearance from "./components/dashboard/WorkspaceAppearance.vue";
 import WorkspaceIcon from "./components/ui/WorkspaceIcon.vue";
+import AppScrollArea from "./components/ui/AppScrollArea.vue";
 import WorkspaceSidebar from "./components/dashboard/WorkspaceSidebar.vue";
 import EditorLibrarySidebar from "./components/editor/EditorLibrarySidebar.vue";
 import NavigationTransition from "./components/NavigationTransition.vue";
@@ -273,23 +274,31 @@ const closeError = useWindowClose(async () => {
 
       <!-- Retain tool drafts and selections while navigating through the workspace. -->
       <div class="workspace-content">
-        <RouterView v-slot="{ Component }">
-          <NavigationTransition kind="page" direction="left">
-            <KeepAlive include="ApiTesterPage,CrawlerPage,DownloaderPage,EditorHomePage,TaskbarGroupingPage">
-              <component
-                :is="Component"
-                v-if="!enterEditor && !enterVisualEditor"
-                :key="route.path"
-                v-bind="isDashboard ? { query: toolQuery } : route.name === 'editor' ? {
-                  entries, storageError, enterMarkdown, enterVisual, openDocument,
-                  markdownResume: editor?.resumeDetails, visualResume: visual?.resumeDetails,
-                  pickingDocument,
-                  togglePin: library.togglePin, remove: library.remove,
-                } : {}"
-              />
-            </KeepAlive>
-          </NavigationTransition>
-        </RouterView>
+        <!-- Share one scroll viewport across standard tool pages. -->
+        <AppScrollArea
+          v-show="!enterEditor && !enterVisualEditor"
+          class="workspace-route-scroll"
+          orientation="both"
+          fill
+        >
+          <RouterView v-slot="{ Component }">
+            <NavigationTransition kind="page" direction="left">
+              <KeepAlive include="ApiTesterPage,CrawlerPage,DownloaderPage,EditorHomePage,TaskbarGroupingPage">
+                <component
+                  :is="Component"
+                  v-if="!enterEditor && !enterVisualEditor"
+                  :key="route.path"
+                  v-bind="isDashboard ? { query: toolQuery } : route.name === 'editor' ? {
+                    entries, storageError, enterMarkdown, enterVisual, openDocument,
+                    markdownResume: editor?.resumeDetails, visualResume: visual?.resumeDetails,
+                    pickingDocument,
+                    togglePin: library.togglePin, remove: library.remove,
+                  } : {}"
+                />
+              </KeepAlive>
+            </NavigationTransition>
+          </RouterView>
+        </AppScrollArea>
         <NavigationTransition kind="page" direction="right">
           <MarkdownEditorPage
             v-if="lifecycle !== 'NotOpened'"

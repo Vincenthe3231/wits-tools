@@ -16,7 +16,6 @@ import { BOARD_LINE_STYLES, FILLS, boardAttachment, boardBounds, boardDescendant
 import { boardPngSizes, renderBoardPng, type BoardPngSize } from "../../utils/visual-editor/board-png";
 import { placeBoardTemplate, type BoardTemplate } from "../../utils/visual-editor/board-templates";
 import { boardPorts, type BoardPort } from "../../utils/visual-editor/board-route";
-import "../../styles/editor/board.css";
 
 const props = defineProps<{ objects: BoardObject[]; history: BoardHistory; documentName: string; active: boolean; starterObjectId?: string }>();
 const emit = defineEmits<{ change: [objects: BoardObject[]]; close: [] }>();

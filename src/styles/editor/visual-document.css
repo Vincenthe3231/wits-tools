@@ -64,7 +64,6 @@
 
 .visual-document-scroll {
   height: 100%;
-  overflow: auto;
   background: var(--surface-editor);
 }
 

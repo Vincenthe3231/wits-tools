@@ -9,6 +9,7 @@ import CardContent from "../ui/CardContent.vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import AppSelect from "../AppSelect.vue";
+import AppScrollArea from "../ui/AppScrollArea.vue";
 import AppSlider from "../AppSlider.vue";
 import AppInputSelect from "../AppInputSelect.vue";
 import { crawler } from "../../api/crawler";
@@ -309,7 +310,7 @@ function paginate(kind: "pages" | "assets", step: number) {
               </div>
             </div>
             <p v-if="!results.pages.length" class="crawler-meta">No pages collected.</p>
-            <div v-else class="crawler-table">
+            <AppScrollArea v-else class="crawler-table" orientation="horizontal">
               <table>
                 <thead><tr><th scope="col">URL</th><th scope="col">Title</th><th scope="col">HTTP</th><th scope="col">Depth</th></tr></thead>
                 <tbody>
@@ -319,7 +320,7 @@ function paginate(kind: "pages" | "assets", step: number) {
                   </tr>
                 </tbody>
               </table>
-            </div>
+            </AppScrollArea>
           </section>
           <section aria-label="Downloaded assets" class="crawler-stack crawler-compact">
             <div class="crawler-heading">
@@ -330,7 +331,7 @@ function paginate(kind: "pages" | "assets", step: number) {
               </div>
             </div>
             <p v-if="!results.assets.length" class="crawler-meta">No assets downloaded.</p>
-            <div v-else class="crawler-table">
+            <AppScrollArea v-else class="crawler-table" orientation="horizontal">
               <table>
                 <thead><tr><th scope="col">URL</th><th scope="col">Type</th><th scope="col">Size</th></tr></thead>
                 <tbody>
@@ -339,7 +340,7 @@ function paginate(kind: "pages" | "assets", step: number) {
                   </tr>
                 </tbody>
               </table>
-            </div>
+            </AppScrollArea>
           </section>
         </div>
       </Card>

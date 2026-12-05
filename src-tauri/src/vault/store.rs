@@ -300,7 +300,8 @@ impl Vault {
             files: Vec::new(),
         };
         let mut written = Vec::new();
-        let mut originals = Vec::new();
+        // Only moves need source fingerprints for the verified deletion pass.
+        let mut originals = remove.then(Vec::new);
         let result = (|| {
             self.import_node(
                 &source,
@@ -324,11 +325,7 @@ impl Vault {
             }
             return Err(error);
         }
-        Ok(if remove {
-            remove_originals(originals, cancel)
-        } else {
-            Vec::new()
-        })
+        Ok(originals.map_or_else(Vec::new, |items| remove_originals(items, cancel)))
     }
 
     // Walk directories without following links. Each path is relative to the selected item.
@@ -338,7 +335,7 @@ impl Vault {
         relative: Vec<String>,
         nodes: &mut Vec<Node>,
         written: &mut Vec<PathBuf>,
-        originals: &mut Vec<(PathBuf, Option<blake3::Hash>)>,
+        originals: &mut Option<Vec<(PathBuf, Option<blake3::Hash>)>>,
         cancel: &AtomicBool,
     ) -> Result<()> {
         checkpoint(cancel)?;
@@ -362,22 +359,27 @@ impl Vault {
                 );
                 self.import_node(&path, parts, nodes, written, originals, cancel)?;
             }
-            originals.push((path.to_path_buf(), None));
+            if let Some(originals) = originals {
+                originals.push((path.to_path_buf(), None));
+            }
         } else {
             let id = Uuid::new_v4();
             let object = self.root.join(OBJECTS).join(id.to_string());
-            let mut source = blake3::Hasher::new();
+            // The ciphertext digest is mandatory for both copy and move.
+            let mut source = originals.as_ref().map(|_| blake3::Hasher::new());
             let mut hash = blake3::Hasher::new();
             atomic(&object, false, |out| {
                 let mut encrypted = cipher(&self.identity)?
                     .wrap_output(io::BufWriter::new(HashWriter(out, &mut hash)))?;
-                let mut input = HashReader(reader(path)?, &mut source);
+                let mut input = HashReader(reader(path)?, source.as_mut());
                 transfer(&mut input, &mut encrypted, cancel)?;
                 encrypted.finish()?.flush()?;
                 Ok(())
             })?;
             written.push(object);
-            originals.push((path.to_path_buf(), Some(source.finalize())));
+            if let (Some(originals), Some(source)) = (originals, source) {
+                originals.push((path.to_path_buf(), Some(source.finalize())));
+            }
             nodes.push(Node {
                 path: relative,
                 object: Some(id),
@@ -443,7 +445,7 @@ impl Vault {
                 let mut hash = blake3::Hasher::new();
                 let input = BufReader::new(HashReader(
                     reader(&self.root.join(OBJECTS).join(id.to_string()))?,
-                    &mut hash,
+                    Some(&mut hash),
                 ));
                 let mut data = age::Decryptor::new_buffered(input)?
                     .decrypt([&self.identity as &dyn age::Identity].into_iter())?;
@@ -630,11 +632,13 @@ impl<T: Read> AgePrefix for T {
 }
 
 // Stream adapters keep hashing behavior independent of the transfer and encryption loops.
-struct HashReader<'a, T>(T, &'a mut blake3::Hasher);
+struct HashReader<'a, T>(T, Option<&'a mut blake3::Hasher>);
 impl<T: Read> Read for HashReader<'_, T> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let count = self.0.read(buf)?;
-        self.1.update(&buf[..count]);
+        if let Some(hash) = &mut self.1 {
+            hash.update(&buf[..count]);
+        }
         Ok(count)
     }
 }

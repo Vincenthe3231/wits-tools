@@ -27,8 +27,6 @@
 
 .browser-tab-scroll {
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
 }
 
 /* Give the tabs their minimum content width and clip the thumb's overshoot. */

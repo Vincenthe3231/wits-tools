@@ -638,14 +638,6 @@ function restoreDeleteFocus() {
 </template>
 
 <style scoped>
-/* Match the neighboring tool pages' scroll area and card width. */
-.taskbar-workspace {
-  height: 100%;
-  min-width: 0;
-  overflow: auto;
-  padding: clamp(0.75rem, 3vw, 1.75rem);
-}
-
 .taskbar-content {
   display: grid;
   gap: 1rem;

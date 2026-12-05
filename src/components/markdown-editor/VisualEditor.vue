@@ -1,6 +1,6 @@
 <!-- Hosts Tiptap, Visual editing controls, and transient editor interactions. -->
 <script setup lang="ts">
-import { nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { Editor, EditorContent, VueNodeViewRenderer } from "@tiptap/vue-3";
 
 import {
@@ -16,12 +16,15 @@ import type { BlockAction } from "../../utils/markdown-editor/visual-blocks";
 import VisualBlockControls from "./VisualBlockControls.vue";
 import NavigationTransition from "../NavigationTransition.vue";
 import EditorCaret from "./EditorCaret.vue";
+import AppScrollArea from "../ui/AppScrollArea.vue";
 import CodeBlockView from "../editor/CodeBlockView.vue";
 
 const props = defineProps<{ locked: boolean }>();
 const emit = defineEmits<{ edited: [] }>();
 const surface = ref<HTMLElement>();
-const scrollPane = ref<HTMLElement>();
+// Position block controls against the viewport that scrolls the document.
+const documentScroll = ref<InstanceType<typeof AppScrollArea>>();
+const scrollPane = computed(() => documentScroll.value?.viewportElement);
 const editor = shallowRef<Editor>();
 
 // Reuse the current Visual selection for the picker and clipboard commands.
@@ -318,9 +321,15 @@ defineExpose({
     </div>
 
     <div ref="surface" class="visual-surface" :class="{ 'has-animated-caret': caret }">
-      <div ref="scrollPane" class="visual-scroll" @scroll="positionSlash">
+      <AppScrollArea
+        ref="documentScroll"
+        class="visual-scroll"
+        orientation="both"
+        fill
+        @scroll="positionSlash"
+      >
         <EditorContent :editor="editor" class="visual-content editor-writing-surface" />
-      </div>
+      </AppScrollArea>
       <EditorCaret :caret="caret" :trail="trail" />
 
       <!-- Keep block controls outside ProseMirror so they never become document content. -->
@@ -419,7 +428,6 @@ defineExpose({
 
 .visual-scroll {
   height: 100%;
-  overflow: auto;
 }
 
 /* Mark keyboard focus at the pane edge without framing the document. */

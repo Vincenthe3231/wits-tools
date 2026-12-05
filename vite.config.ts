@@ -12,6 +12,17 @@ export default defineConfig(({ command, isPreview }) => ({
   // Attach the inspector to the workspace, away from transparent desktop overlays.
   plugins: [vue(), tailwindcss(), command === "serve" && !isPreview && vueDevTools({ appendTo: "/src/routes/index.ts" })],
 
+  // Give the editor engine its own chunk while it remains a dependency of the editor route.
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [{ name: "prosemirror", test: /node_modules[\\/]prosemirror-/ }],
+        },
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

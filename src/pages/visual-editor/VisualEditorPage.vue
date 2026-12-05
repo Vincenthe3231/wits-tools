@@ -16,7 +16,7 @@ import {
 import { useVisualSession, type VisualCloseChoice } from "../../composables/visual-editor/use-visual-session";
 import { visualNotice } from "../../const/visual-editor/errors";
 import { notify } from "../../composables/use-notifications";
-import BoardCanvas from "../../components/visual-editor/BoardCanvas.vue";
+import AppScrollArea from "../../components/ui/AppScrollArea.vue";
 import BoardPreview from "../../components/visual-editor/BoardPreview.vue";
 import type { BoardHistory } from "../../composables/visual-editor/use-board-canvas";
 import { boardId, boardStarter, type BoardObject, type BoardStarter } from "../../utils/visual-editor/board";
@@ -26,7 +26,7 @@ import EditorCaret from "../../components/markdown-editor/EditorCaret.vue";
 import VisualBlockControls from "../../components/markdown-editor/VisualBlockControls.vue";
 import { activeBlock, type Block } from "../../utils/markdown-editor/visual-blocks";
 import { editBlock } from "../../utils/markdown-editor/editor-block-actions";
-import { printVisualDocument } from "../../utils/visual-editor/visual-print";
+import "../../styles/editor/board.css";
 
 const props = defineProps<{ active: boolean; decide: (name: string) => Promise<VisualCloseChoice> }>();
 const emit = defineEmits<{ file: [path: string, excerpt: string]; missing: [path: string] }>();
@@ -39,11 +39,15 @@ const linkDialog = ref<HTMLDialogElement>();
 const linkTarget = ref("");
 const linkError = ref("");
 const transaction = ref(0);
-const documentPane = ref<HTMLElement>();
+// Use the actual viewport for Board scroll restoration and editor overlays.
+const documentScroll = ref<InstanceType<typeof AppScrollArea>>();
+const documentPane = computed(() => documentScroll.value?.viewportElement);
 const writingPane = ref<HTMLElement>();
 const blockError = ref("");
 const composing = ref(false);
-const canvasComponent = ref<InstanceType<typeof BoardCanvas>>();
+// Keep the inline Board styles with the document and load the interactive canvas on first open.
+const BoardCanvas = shallowRef<typeof import("../../components/visual-editor/BoardCanvas.vue").default>();
+const canvasComponent = ref<InstanceType<NonNullable<typeof BoardCanvas.value>>>();
 const activeBoardId = ref<string>();
 const starterObjectId = ref<string>();
 const boardHistories = new Map<string, BoardHistory>();
@@ -64,6 +68,8 @@ async function exportPdf() {
   printing.value = true;
   commands.dismiss();
   try {
+    // Load print snapshot code only when the user requests a PDF.
+    const { printVisualDocument } = await import("../../utils/visual-editor/visual-print");
     await printVisualDocument(content, name.value);
   } catch {
     notify({ severity: "error", title: "Could not open the PDF print dialog" });
@@ -100,11 +106,25 @@ const activeBoard = computed(() => {
 });
 const activeHistory = computed(() => activeBoardId.value ? boardHistories.get(activeBoardId.value) : undefined);
 
-function openBoard(id: string) {
-  if (locked.value || !findBoard(id)) return;
+// Keep the document visible until the canvas is ready and verify the request still applies.
+async function openBoard(id: string, starterId?: string) {
+  if (locked.value || activeBoardId.value || !findBoard(id)) return;
+  const current = editor.value;
+  if (!BoardCanvas.value) {
+    try {
+      BoardCanvas.value = (await import("../../components/visual-editor/BoardCanvas.vue")).default;
+    } catch {
+      if (props.active && editor.value === current) {
+        notify({ severity: "error", title: "Could not open the Board" });
+      }
+      return;
+    }
+    if (!props.active || editor.value !== current || locked.value || activeBoardId.value || !findBoard(id)) return;
+  }
   commands.dismiss();
   boardScroll = documentPane.value?.scrollTop ?? 0;
   if (!boardHistories.has(id)) boardHistories.set(id, { past: [], future: [] });
+  starterObjectId.value = starterId;
   activeBoardId.value = id;
 }
 
@@ -112,8 +132,8 @@ function insertBoard(kind: BoardStarter, chain: ChainedCommands) {
   const id = boardId();
   const objects = boardStarter(kind);
   if (chain.insertContent([{ type: "board", attrs: { id, objects } }, { type: "paragraph" }]).run()) {
-    starterObjectId.value = objects[0]?.id;
-    void nextTick(() => openBoard(id));
+    // Set the starter selection only if this Board finishes opening.
+    void nextTick(() => openBoard(id, objects[0]?.id));
   }
 }
 
@@ -581,9 +601,15 @@ defineExpose({
       :class="{ 'has-animated-caret': caret }"
       @focusin="refreshCaret"
     >
-      <div ref="documentPane" class="visual-document-scroll" @scroll="positionCommands">
+      <AppScrollArea
+        ref="documentScroll"
+        class="visual-document-scroll"
+        orientation="both"
+        fill
+        @scroll="positionCommands"
+      >
         <EditorContent v-if="editor" :editor="editor" class="visual-document-body editor-writing-surface" />
-      </div>
+      </AppScrollArea>
       <EditorCaret :caret="caret" :trail="trail" />
       <VisualBlockControls
         v-if="active && !activeBoard && editor && writingPane && documentPane"

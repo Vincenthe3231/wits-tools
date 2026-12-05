@@ -222,8 +222,6 @@ onUnmounted(() => clearInterval(timer));
   align-content: start;
   gap: 1rem;
   padding: clamp(1rem, 4vw, 2rem);
-  height: 100%;
-  overflow: auto;
 }
 
 h1 {

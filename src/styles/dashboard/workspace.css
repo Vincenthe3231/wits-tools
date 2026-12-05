@@ -135,7 +135,17 @@
 .workspace-content {
   min-height: 0;
   flex: 1;
-  overflow: auto;
+  overflow: hidden;
+}
+
+/* Bound route scrolling to the space below the workspace toolbar. */
+.workspace-route-scroll {
+  height: 100%;
+}
+
+/* Let centered route pages fill the available width before applying their own max-width. */
+.workspace-route-scroll .app-scroll-viewport-fill > div {
+  display: block;
 }
 
 /* Pair raised icon tiles with inset fields and visible active-route indicators. */
