@@ -75,6 +75,7 @@ const projectGroups = computed(() => {
       id: window.groupId,
       name: "Untitled group",
       active: window.grouped,
+      paused: false,
       assignedWindowIds: [],
       closedWindowCount: 0,
       members: [],
@@ -123,6 +124,11 @@ async function loadProjects() {
     projects.value = snapshot.sort(
       (left, right) => left.name.localeCompare(right.name),
     );
+    // A bulk or tray restore can pause a project while its picker is open.
+    if (selectedProject.value?.paused) {
+      selectedProjectId.value = undefined;
+      selectedIds.value = [];
+    }
     projectRefreshError.value = false;
   } catch {
     if (request === projectsRead) projectRefreshError.value = true;
@@ -274,6 +280,26 @@ function restore(groupId?: string) {
   );
 }
 
+// A paused project retains its assignments until the user resumes or forgets them.
+function resumeProject(projectId: string) {
+  return changeGroups(
+    "restore",
+    () => taskbarGrouping.resumeProject(projectId),
+    "Project resumed",
+    "Could not resume the project. Refresh windows and try again.",
+  );
+}
+
+// Forget acts on the saved assignments while retaining the project itself.
+function forgetAssignments(projectId: string) {
+  return changeGroups(
+    "restore",
+    () => taskbarGrouping.forgetAssignments(projectId),
+    "Saved assignments removed",
+    "Could not clear the saved assignments. Refresh windows and try again.",
+  );
+}
+
 // Keep the confirmation open on failure so the same project can be retried.
 async function deleteProject() {
   const project = projectToDelete.value;
@@ -335,17 +361,33 @@ function projectActions(group: (typeof projectGroups.value)[number]): ProjectAct
       label: choosing ? "Choosing windows" : chooseLabel,
       name: group.members.length ? `Add windows to ${group.name}` : `Choose windows for ${group.name}`,
       visible: true,
-      disabled: pending.value !== null || projectRefreshError.value,
+      disabled: pending.value !== null || projectRefreshError.value || group.paused,
       pressed: choosing,
       run: () => chooseProject(group.id),
     },
     {
-      icon: group.active ? "restore-windows" : "clear-assignment",
-      label: group.active ? "Restore group" : "Clear assignment",
-      name: group.active ? `Restore taskbar buttons for ${group.name}` : `Clear assignment for ${group.name}`,
-      visible: group.active || group.members.length > 0 || group.closedWindowCount > 0,
+      icon: "restore-windows",
+      label: "Restore and pause",
+      name: `Restore taskbar buttons for ${group.name}`,
+      visible: group.active || (!group.paused && (group.members.length > 0 || group.assignedWindowIds.length > 0)),
       disabled: pending.value !== null,
       run: () => restore(group.id),
+    },
+    {
+      icon: "restore-windows",
+      label: "Resume grouping",
+      name: `Resume grouping for ${group.name}`,
+      visible: group.paused && !group.active,
+      disabled: pending.value !== null,
+      run: () => resumeProject(group.id),
+    },
+    {
+      icon: "clear-assignment",
+      label: "Forget assignments",
+      name: `Forget assignments for ${group.name}`,
+      visible: savedProjectIds.value.has(group.id) && group.assignedWindowIds.length > 0,
+      disabled: pending.value !== null,
+      run: () => forgetAssignments(group.id),
     },
     {
       icon: "trash",
@@ -463,6 +505,7 @@ function restoreDeleteFocus() {
             >
               <div class="taskbar-group-members">
                 <h3 class="font-semibold">{{ group.name }}</h3>
+                <p v-if="group.paused" class="tool-card-description">Grouping paused</p>
                 <p v-if="group.members.length" class="tool-card-description">
                   {{ group.members.length }} {{ group.members.length === 1 ? "open window" : "open windows" }}
                 </p>
@@ -488,7 +531,7 @@ function restoreDeleteFocus() {
               <!-- Keep compact card actions labeled on hover and keyboard focus. -->
               <TooltipProvider :delay-duration="240">
                 <div class="flex flex-wrap gap-2">
-                  <template v-for="action in projectActions(group)" :key="action.icon">
+                  <template v-for="action in projectActions(group)" :key="action.name">
                     <TooltipRoot v-if="action.visible">
                       <TooltipTrigger as-child>
                         <button

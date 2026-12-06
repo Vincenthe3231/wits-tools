@@ -17,6 +17,9 @@ const PROJECTS_FILE: &str = "taskbar-projects.json";
 pub(super) struct Project {
     pub(super) id: Uuid,
     pub(super) name: String,
+    // Existing projects resume automatically until the user pauses them.
+    #[serde(default)]
+    pub(super) paused: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) members: Vec<WindowIdentity>,
 }
@@ -54,6 +57,7 @@ pub(super) fn create(directory: &Path, name: &str) -> Result<Project> {
     projects.push(Project {
         id: Uuid::new_v4(),
         name: name.to_owned(),
+        paused: false,
         members: Vec::new(),
     });
     save(directory, &projects)?;
@@ -98,13 +102,35 @@ pub(super) fn remove_member(directory: &Path, id: Uuid, window: WindowIdentity) 
     save(directory, &projects)
 }
 
-pub(super) fn forget_members(directory: &Path, only: Option<Uuid>) -> Result<()> {
+// Pause and resume preserve the saved identity list across process restarts.
+pub(super) fn set_paused(directory: &Path, only: Option<Uuid>, paused: bool) -> Result<()> {
     let _lock = lock(directory)?;
     let mut projects = load(directory)?;
     let mut changed = false;
     for project in &mut projects {
-        if only.is_none_or(|id| project.id == id) && !project.members.is_empty() {
+        if only.is_none_or(|id| project.id == id)
+            && (only.is_some() || !project.members.is_empty())
+            && project.paused != paused
+        {
+            project.paused = paused;
+            changed = true;
+        }
+    }
+    if changed {
+        save(directory, &projects)?;
+    }
+    Ok(())
+}
+
+// Forget is explicit and leaves the empty project ready for new assignments.
+pub(super) fn forget_members(directory: &Path, id: Uuid) -> Result<()> {
+    let _lock = lock(directory)?;
+    let mut projects = load(directory)?;
+    let mut changed = false;
+    for project in &mut projects {
+        if project.id == id && (!project.members.is_empty() || project.paused) {
             project.members.clear();
+            project.paused = false;
             changed = true;
         }
     }
@@ -131,4 +157,47 @@ fn save(directory: &Path, projects: &[Project]) -> Result<()> {
     file.as_file().sync_all()?;
     file.persist(directory.join(PROJECTS_FILE))?;
     Ok(())
+}
+
+// Verify that legacy assignments survive Pause and Resume until explicitly forgotten.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_assignments_survive_pause_and_resume() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let id = Uuid::new_v4();
+        let window = serde_json::json!({
+            "handle": 123,
+            "process_id": 456,
+            "thread_id": 789,
+            "process_started": 42,
+        });
+        let legacy = serde_json::json!([{ "id": id, "name": "Work", "members": [window] }]);
+        fs::write(
+            directory.path().join(PROJECTS_FILE),
+            serde_json::to_vec(&legacy)?,
+        )?;
+        let original = load(directory.path())?.remove(0);
+        assert!(!original.paused);
+
+        set_paused(directory.path(), None, true)?;
+        let paused = load(directory.path())?.remove(0);
+        assert!(paused.paused);
+        assert_eq!(paused.members, original.members);
+
+        set_paused(directory.path(), Some(id), false)?;
+        let resumed = load(directory.path())?.remove(0);
+        assert!(!resumed.paused);
+        assert_eq!(resumed.members, original.members);
+
+        set_paused(directory.path(), Some(id), true)?;
+        forget_members(directory.path(), id)?;
+        let forgotten = load(directory.path())?.remove(0);
+        assert_eq!(forgotten.id, id);
+        assert!(!forgotten.paused);
+        assert!(forgotten.members.is_empty());
+        Ok(())
+    }
 }

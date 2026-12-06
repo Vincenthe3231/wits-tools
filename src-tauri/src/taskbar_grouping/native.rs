@@ -387,6 +387,30 @@ mod tests {
         }
     }
 
+    // Use real HWNDs to isolate the persisted identity check from desktop visibility.
+    #[test]
+    fn saved_identity_survives_reload_but_expires_when_the_window_is_recreated()
+    -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let fixture = Window::fixture();
+        let window = identity(fixture.0)?.expect("disposable window");
+        let project = projects::create(directory.path(), "Restart test")?;
+        projects::save_members(directory.path(), project.id, vec![window])?;
+
+        // Reload project state while leaving the target window open.
+        let saved = projects::load(directory.path())?.remove(0);
+        assert!(saved.members[0].is_current()?);
+
+        // A new window with the same title and process is still a different instance.
+        drop(fixture);
+        let replacement = Window::fixture();
+        let replacement_window = identity(replacement.0)?.expect("replacement window");
+        assert_ne!(saved.members[0], replacement_window);
+        assert!(!saved.members[0].is_current()?);
+        assert!(replacement_window.is_current()?);
+        Ok(())
+    }
+
     // Deleting a single assignment frees the window without changing its
     // native AppUserModelID. Empty projects and repeated deletes also work.
     #[test]

@@ -37,7 +37,13 @@ enum Group {
 
 enum GroupRequest {
     Select(Vec<WindowIdentity>, Option<Uuid>),
-    Resume(Uuid),
+    Resume(Uuid, bool),
+}
+
+// Saved projects can pause with their assignments intact or explicitly forget them.
+enum SavedRestore<'a> {
+    Pause(&'a Path),
+    Forget(&'a Path, Uuid),
 }
 
 struct ActiveGroup {
@@ -54,6 +60,7 @@ pub(crate) struct SavedProject {
     id: Uuid,
     name: String,
     active: bool,
+    paused: bool,
     assigned_window_ids: Vec<String>,
 }
 
@@ -250,19 +257,15 @@ impl TaskbarState {
             GroupRequest::Select(windows, project_id) => {
                 ensure!(!windows.is_empty(), "Select at least one open window.");
                 if let Some(id) = project_id {
-                    ensure!(
-                        projects::load(data_directory)?
-                            .iter()
-                            .any(|project| project.id == id),
-                        "The selected taskbar project no longer exists."
-                    );
+                    let project = projects::load(data_directory)?
+                        .into_iter()
+                        .find(|project| project.id == id)
+                        .context("The selected taskbar project no longer exists.")?;
+                    ensure!(!project.paused, "Resume the project before adding windows.");
                 }
                 (windows, project_id, true)
             }
-            GroupRequest::Resume(id) => {
-                if groups.contains_key(&id) {
-                    return Ok(id);
-                }
+            GroupRequest::Resume(id, explicit) => {
                 // Reload under the group lock so a concurrent Restore cannot
                 // be undone by an earlier startup snapshot.
                 let Some(project) = projects::load(data_directory)?
@@ -271,6 +274,15 @@ impl TaskbarState {
                 else {
                     return Ok(id);
                 };
+                if project.paused {
+                    if !explicit {
+                        return Ok(id);
+                    }
+                    projects::set_paused(data_directory, Some(id), false)?;
+                }
+                if groups.contains_key(&id) {
+                    return Ok(id);
+                }
                 let mut seen = HashSet::new();
                 let mut windows = Vec::new();
                 for window in project.members {
@@ -509,14 +521,23 @@ impl TaskbarState {
         &self,
         only: Option<Uuid>,
         recovery_directory: &Path,
-        forget_members_in: Option<&Path>,
+        saved: Option<SavedRestore<'_>>,
     ) -> Result<()> {
         let mut groups = self
             .groups
             .lock()
             .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
-        let mut first_error =
-            forget_members_in.and_then(|directory| projects::forget_members(directory, only).err());
+        // Record the user's intent before releasing the shell override. Automatic
+        // recovery must not reactivate a project after a successful pause.
+        let mut first_error = match saved {
+            Some(SavedRestore::Pause(directory)) => {
+                projects::set_paused(directory, only, true).err()
+            }
+            Some(SavedRestore::Forget(directory, id)) => {
+                projects::forget_members(directory, id).err()
+            }
+            None => None,
+        };
         native::with_com(|| {
             groups.retain(|id, group| {
                 if only.is_some_and(|target| *id != target) {
@@ -808,6 +829,7 @@ pub(crate) async fn taskbar_list_projects(app: AppHandle) -> Result<Vec<SavedPro
                     id: project.id,
                     name: project.name,
                     active,
+                    paused: project.paused,
                     // Use the same opaque IDs as the live window list so the UI
                     // can recognize windows that apps hide instead of destroying.
                     assigned_window_ids: project
@@ -863,7 +885,7 @@ pub(crate) async fn taskbar_restore_group(app: AppHandle, group_id: Uuid) -> Res
         app.state::<TaskbarState>().restore(
             Some(group_id),
             &directory.join(RECOVERY_DIRECTORY),
-            Some(&directory),
+            Some(SavedRestore::Pause(&directory)),
         )
     })
     .await
@@ -879,6 +901,36 @@ pub(crate) async fn taskbar_activate_member(
         let window = serde_json::from_str(&window_id)?;
         app.state::<TaskbarState>()
             .activate_member(group_id, window)
+    })
+    .await
+}
+
+// Resume explicitly so startup restoration can continue to respect saved pauses.
+#[tauri::command]
+pub(crate) async fn taskbar_resume_project(app: AppHandle, project_id: Uuid) -> Result<(), String> {
+    run(move || {
+        app.state::<TaskbarState>().apply(
+            GroupRequest::Resume(project_id, true),
+            &app.path().app_local_data_dir()?,
+        )?;
+        Ok(())
+    })
+    .await
+}
+
+// Forget the assignment while using the same safe shell restoration path.
+#[tauri::command]
+pub(crate) async fn taskbar_forget_assignments(
+    app: AppHandle,
+    project_id: Uuid,
+) -> Result<(), String> {
+    run(move || {
+        let directory = app.path().app_local_data_dir()?;
+        app.state::<TaskbarState>().restore(
+            Some(project_id),
+            &directory.join(RECOVERY_DIRECTORY),
+            Some(SavedRestore::Forget(&directory, project_id)),
+        )
     })
     .await
 }
@@ -911,7 +963,7 @@ fn restore_all_with_fallback(app: &AppHandle) -> Result<()> {
     let directory = app.path().app_local_data_dir()?;
     let recovery = directory.join(RECOVERY_DIRECTORY);
     let state = app.state::<TaskbarState>();
-    let restored = state.restore(None, &recovery, Some(&directory));
+    let restored = state.restore(None, &recovery, Some(SavedRestore::Pause(&directory)));
     restored.and(state.reset_missing_identities(&recovery))
 }
 
@@ -928,7 +980,7 @@ pub(crate) fn recover_on_startup(app: AppHandle) {
             let mut first_error = state.reset_missing_identities(&recovery_directory).err();
             let remembered: Vec<_> = projects::load(&directory)?
                 .into_iter()
-                .filter(|project| !project.members.is_empty())
+                .filter(|project| !project.paused && !project.members.is_empty())
                 .collect();
             if !remembered.is_empty() {
                 // A previous instance or its recovery worker can still be
@@ -937,7 +989,7 @@ pub(crate) fn recover_on_startup(app: AppHandle) {
                     if !native::has_other_wits_process()? {
                         for project in remembered {
                             if let Err(error) =
-                                state.apply(GroupRequest::Resume(project.id), &directory)
+                                state.apply(GroupRequest::Resume(project.id, false), &directory)
                             {
                                 first_error.get_or_insert(error.context(format!(
                                     "Could not reopen taskbar project “{}”.",

@@ -12,7 +12,7 @@ export type TaskbarWindow = {
 };
 
 // Saved project IDs survive across application sessions and window changes.
-export type TaskbarProject = { id: string; name: string; active: boolean; assignedWindowIds: string[] };
+export type TaskbarProject = { id: string; name: string; active: boolean; paused: boolean; assignedWindowIds: string[] };
 
 // Keep the editor and close handler on the same Windows capability check.
 export function supportsTaskbarGrouping() {
@@ -32,6 +32,9 @@ export const taskbarGrouping = {
     invoke<void>("taskbar_remove_member", { groupId, windowId }),
   restoreGroup: (groupId: string) =>
     invoke<void>("taskbar_restore_group", { groupId }),
+  // Resume and forget are separate from restoring the current taskbar buttons.
+  resumeProject: (projectId: string) => invoke<void>("taskbar_resume_project", { projectId }),
+  forgetAssignments: (projectId: string) => invoke<void>("taskbar_forget_assignments", { projectId }),
   restoreAll: () => invoke<void>("taskbar_restore_all"),
   wheelSetting: (enabled?: boolean) => invoke<boolean>("taskbar_wheel_setting", { enabled }),
   // A Windows close may hide the editor, while Quit always restores and exits.

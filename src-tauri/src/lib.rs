@@ -36,6 +36,8 @@ pub fn run() {
         taskbar_grouping::taskbar_activate_member,
         taskbar_grouping::taskbar_remove_member,
         taskbar_grouping::taskbar_restore_group,
+        taskbar_grouping::taskbar_resume_project,
+        taskbar_grouping::taskbar_forget_assignments,
         taskbar_grouping::taskbar_restore_all,
         taskbar_grouping::taskbar_finish_close,
         taskbar_grouping::wheel::taskbar_wheel_setting,
@@ -152,6 +154,8 @@ pub fn run() {
                 | "taskbar_activate_member"
                 | "taskbar_remove_member"
                 | "taskbar_restore_group"
+                | "taskbar_resume_project"
+                | "taskbar_forget_assignments"
                 | "taskbar_restore_all"
                 | "taskbar_wheel_setting"
                 | "taskbar_finish_close" => taskbar_handle(invoke),
