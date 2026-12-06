@@ -76,6 +76,7 @@ const projectGroups = computed(() => {
       name: "Untitled group",
       active: window.grouped,
       paused: false,
+      ambiguousWindowCount: 0,
       assignedWindowIds: [],
       closedWindowCount: 0,
       members: [],
@@ -518,7 +519,11 @@ function restoreDeleteFocus() {
                     <span>{{ member.title }}<template v-if="member.appName"> ({{ member.appName }})</template></span>
                   </li>
                 </ul>
-                <p v-if="group.closedWindowCount" class="taskbar-project-window tool-card-description">
+                <!-- Ambiguous matches stay pending until the user selects the intended window. -->
+                <p v-if="group.ambiguousWindowCount" class="tool-card-description">
+                  Multiple windows matched. Choose the intended window to reconnect it.
+                </p>
+                <p v-else-if="group.closedWindowCount" class="taskbar-project-window tool-card-description">
                   <StatusPulse tone="error" />
                   <span>
                     {{ group.closedWindowCount }} {{ group.closedWindowCount === 1 ? "assigned window is closed or hidden" : "assigned windows are closed or hidden" }}

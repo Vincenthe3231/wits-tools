@@ -1,0 +1,662 @@
+diff --git a/src-tauri/src/taskbar_grouping.rs b/src-tauri/src/taskbar_grouping.rs
+index 4649498..05c27eb 100644
+--- a/src-tauri/src/taskbar_grouping.rs
++++ b/src-tauri/src/taskbar_grouping.rs
+@@ -27,6 +27,7 @@ const RECOVERY_DIRECTORY: &str = "taskbar-recovery";
+ pub(crate) struct TaskbarState {
+     groups: Mutex<HashMap<Uuid, Group>>,
+     exiting: AtomicBool,
++    startup_finished: AtomicBool,
+ }
+ 
+ // A single assigned window keeps its normal Windows identity.
+@@ -61,6 +62,7 @@ pub(crate) struct SavedProject {
+     name: String,
+     active: bool,
+     paused: bool,
++    ambiguous_window_count: usize,
+     assigned_window_ids: Vec<String>,
+ }
+ 
+@@ -280,21 +282,23 @@ impl TaskbarState {
+                     }
+                     projects::set_paused(data_directory, Some(id), false)?;
+                 }
+-                if groups.contains_key(&id) {
+-                    return Ok(id);
+-                }
+                 let mut seen = HashSet::new();
+                 let mut windows = Vec::new();
+                 for window in project.members {
+                     if seen.insert(window)
+                         && window.is_current().unwrap_or(false)
+                         && window.is_selectable()
+-                        && !groups.values().any(|group| group.contains(window))
++                        && !groups
++                            .iter()
++                            .any(|(owner, group)| *owner != id && group.contains(window))
+                     {
+                         windows.push(window);
+                     }
+                 }
+-                if windows.len() < 2 {
++                if windows.is_empty() {
++                    return Ok(id);
++                }
++                if windows.len() == 1 && !matches!(groups.get(&id), Some(Group::Grouped(_))) {
+                     if let Some(window) = windows.pop() {
+                         groups.insert(id, Group::Single(window));
+                     }
+@@ -369,13 +373,15 @@ impl TaskbarState {
+                 if let Some(Group::Grouped(group)) = groups.get(&group_id) {
+                     group.restore()?;
+                 }
+-                projects::save_members(data_directory, group_id, vec![window])
+-                    .context("Could not remember the project’s selected window.")?;
++                if remember {
++                    projects::save_members(data_directory, group_id, vec![window])
++                        .context("Could not remember the project’s selected window.")?;
++                }
+                 groups.insert(group_id, Group::Single(window));
+                 return Ok(group_id);
+             }
+             if let Some(Group::Grouped(group)) = groups.get_mut(&group_id) {
+-                group.add_members(members, data_directory, group_id)?;
++                group.add_members(members, remember.then_some((data_directory, group_id)))?;
+                 return Ok(group_id);
+             }
+ 
+@@ -620,6 +626,36 @@ impl TaskbarState {
+             Ok(())
+         });
+     }
++
++    // Keep trying saved projects even when none of them currently owns a live window.
++    fn reconnect(&self, directory: &Path) -> Result<()> {
++        if !self.startup_finished.load(Ordering::Acquire)
++            || self.exiting.load(Ordering::SeqCst)
++            || native::has_other_wits_process()?
++        {
++            return Ok(());
++        }
++        let projects = {
++            let _groups = self
++                .groups
++                .lock()
++                .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
++            projects::refresh_members(directory)?
++        };
++        for project in projects
++            .into_iter()
++            .filter(|project| !project.paused && !project.members.is_empty())
++        {
++            if let Err(error) = self.apply(GroupRequest::Resume(project.id, false), directory) {
++                let _ = writeln!(
++                    std::io::stderr(),
++                    "Could not reconnect taskbar project “{}”: {error:#}",
++                    project.name
++                );
++            }
++        }
++        Ok(())
++    }
+ }
+ 
+ impl Group {
+@@ -673,7 +709,11 @@ impl ActiveGroup {
+         Ok(remaining)
+     }
+ 
+-    fn add_members(&mut self, additions: Vec<Member>, directory: &Path, id: Uuid) -> Result<()> {
++    fn add_members(
++        &mut self,
++        additions: Vec<Member>,
++        remember: Option<(&Path, Uuid)>,
++    ) -> Result<()> {
+         let mut next = RecoveryPlan {
+             group_app_id: self.plan.group_app_id.clone(),
+             members: self
+@@ -692,7 +732,12 @@ impl ActiveGroup {
+             &next.group_app_id,
+             &next.members[start..],
+         )
+-        .and_then(|()| Self::remember_plan(&next, directory, id));
++        .and_then(|()| {
++            if let Some((directory, id)) = remember {
++                Self::remember_plan(&next, directory, id)?;
++            }
++            Ok(())
++        });
+         if let Err(error) = result {
+             if let Err(rollback) = next.restore_members(&next.members[start..]) {
+                 let app_id = next.group_app_id.as_slice();
+@@ -780,15 +825,22 @@ impl ActiveGroup {
+     }
+ }
+ 
+-// Only check assigned windows here. The visible editor enumerates open windows
+-// separately, so idle work stays small and grouping continues across navigation.
++// Reconcile live state frequently and scan for replacements on a slower cadence.
+ pub(crate) fn monitor_membership(app: AppHandle) {
+     tauri::async_runtime::spawn(async move {
++        let mut tick = 0;
+         loop {
+             tokio::time::sleep(Duration::from_millis(500)).await;
++            tick = (tick + 1) % 4;
+             let handle = app.clone();
+             let _ = tauri::async_runtime::spawn_blocking(move || {
+-                handle.state::<TaskbarState>().reconcile();
++                let state = handle.state::<TaskbarState>();
++                state.reconcile();
++                if tick == 0
++                    && let Ok(directory) = handle.path().app_local_data_dir()
++                {
++                    let _ = state.reconnect(&directory);
++                }
+                 let _ = wheel::refresh(&handle);
+             })
+             .await;
+@@ -830,6 +882,7 @@ pub(crate) async fn taskbar_list_projects(app: AppHandle) -> Result<Vec<SavedPro
+                     name: project.name,
+                     active,
+                     paused: project.paused,
++                    ambiguous_window_count: project.ambiguous.len(),
+                     // Use the same opaque IDs as the live window list so the UI
+                     // can recognize windows that apps hide instead of destroying.
+                     assigned_window_ids: project
+@@ -1004,6 +1057,11 @@ pub(crate) fn recover_on_startup(app: AppHandle) {
+             }
+             first_error.map_or(Ok(()), Err)
+         })();
++        // The monitor can retry after startup even when the earlier writer outlasts
++        // the initial recovery window.
++        app.state::<TaskbarState>()
++            .startup_finished
++            .store(true, Ordering::Release);
+         if let Err(error) = result {
+             let _ = writeln!(
+                 std::io::stderr(),
+diff --git a/src-tauri/src/taskbar_grouping/native.rs b/src-tauri/src/taskbar_grouping/native.rs
+index 7e6a890..402a60f 100644
+--- a/src-tauri/src/taskbar_grouping/native.rs
++++ b/src-tauri/src/taskbar_grouping/native.rs
+@@ -29,9 +29,9 @@ use windows_sys::Win32::System::Threading::{
+     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+ };
+ use windows_sys::Win32::UI::WindowsAndMessaging::{
+-    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetShellWindow, GetWindow,
+-    GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+-    IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_APPWINDOW,
++    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetShellWindow,
++    GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
++    IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_APPWINDOW,
+     WS_EX_TOOLWINDOW,
+ };
+ 
+@@ -43,6 +43,15 @@ pub(super) struct WindowIdentity {
+     process_started: u64,
+ }
+ 
++// A replacement must agree on the executable, window class, and selected title.
++// Keep this separate from the exact identity used to restore shell properties.
++#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
++pub(super) struct WindowSelector {
++    executable: String,
++    class: String,
++    title: String,
++}
++
+ pub(super) fn process_integrity(pid: u32) -> Option<u32> {
+     if pid == std::process::id() {
+         return token_integrity(unsafe { GetCurrentProcess() });
+@@ -173,6 +182,14 @@ impl WindowIdentity {
+     // Return only the executable name. The picker needs an app label, and it
+     // can still show the window title when the process name is unavailable.
+     pub(super) fn app_name(self) -> Option<String> {
++        self.executable().and_then(|image| {
++            Path::new(&image)
++                .file_stem()
++                .map(|name| name.to_string_lossy().into_owned())
++        })
++    }
++
++    fn executable(self) -> Option<String> {
+         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, self.process_id) };
+         if process.is_null() {
+             return None;
+@@ -185,10 +202,28 @@ impl WindowIdentity {
+         if read == 0 {
+             return None;
+         }
+-        let image = String::from_utf16_lossy(&path[..length as usize]);
+-        Path::new(&image)
+-            .file_stem()
+-            .map(|name| name.to_string_lossy().into_owned())
++        String::from_utf16(&path[..length as usize]).ok()
++    }
++
++    // Recheck the live identity around inspection so a recycled handle cannot
++    // supply evidence for the old window.
++    pub(super) fn selector(self) -> Option<WindowSelector> {
++        if !self.is_current().ok()? {
++            return None;
++        }
++        let hwnd = self.handle as HWND;
++        let mut class = [0; 256];
++        let length = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
++        let title = window_title(hwnd)?;
++        let executable = self.executable()?;
++        if length <= 0 || !self.is_current().ok()? {
++            return None;
++        }
++        Some(WindowSelector {
++            executable: executable.to_lowercase(),
++            class: String::from_utf16(&class[..length as usize]).ok()?,
++            title,
++        })
+     }
+ 
+     fn property_store(self) -> windows_core::Result<IPropertyStore> {
+@@ -236,6 +271,14 @@ impl WindowIdentity {
+     }
+ }
+ 
++// Use the full caption for matching and drop empty or unreadable captions.
++fn window_title(window: HWND) -> Option<String> {
++    let capacity = unsafe { GetWindowTextLengthW(window) }.clamp(0, 32_767) + 1;
++    let mut title = vec![0; capacity as usize];
++    let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), capacity) };
++    (length > 0).then(|| String::from_utf16_lossy(&title[..length as usize]))
++}
++
+ // Exclude shell, tool, and ordinary owned windows. A minimized top-level
+ // window remains eligible because it retains WS_VISIBLE.
+ fn selectable(window: HWND) -> bool {
+@@ -283,15 +326,7 @@ pub(super) fn list() -> io::Result<Vec<(WindowIdentity, String)>> {
+             if window_id.process_id == std::process::id() {
+                 return None;
+             }
+-            let capacity = unsafe { GetWindowTextLengthW(window) }.clamp(0, 32_767) + 1;
+-            let mut title = vec![0; capacity as usize];
+-            let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), capacity) };
+-            (length > 0).then(|| {
+-                (
+-                    window_id,
+-                    String::from_utf16_lossy(&title[..length as usize]),
+-                )
+-            })
++            window_title(window).map(|title| (window_id, title))
+         })
+         .collect())
+ }
+@@ -347,13 +382,15 @@ mod tests {
+     use std::ptr::{null, null_mut};
+ 
+     use uuid::Uuid;
+-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
++    use windows_sys::Win32::UI::WindowsAndMessaging::{
++        CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
++    };
+     use windows_sys::w;
+ 
+     use super::super::recovery::{
+         Member, RecoveryJournal, RecoveryPlan, activation_app_id, reset_missing_identity,
+     };
+-    use super::super::{Group, TaskbarState, projects};
++    use super::super::{Group, GroupRequest, TaskbarState, projects};
+     use super::{HWND, identity, with_com};
+ 
+     // A disposable native window lets the test verify the actual Shell
+@@ -387,6 +424,124 @@ mod tests {
+         }
+     }
+ 
++    // A separate process keeps the fixture eligible without touching user windows.
++    #[test]
++    fn taskbar_fixture_child() -> anyhow::Result<()> {
++        let Ok(title) = std::env::var("WITS_TEST_WINDOW_TITLE") else {
++            return Ok(());
++        };
++        let title: Vec<_> = title.encode_utf16().chain([0]).collect();
++        let _window = Window(unsafe {
++            CreateWindowExW(
++                WS_EX_NOACTIVATE,
++                w!("STATIC"),
++                title.as_ptr(),
++                WS_POPUP | WS_VISIBLE,
++                -32_000,
++                -32_000,
++                10,
++                10,
++                null_mut(),
++                null_mut(),
++                null_mut(),
++                null(),
++            )
++        });
++        anyhow::ensure!(!_window.0.is_null(), "Could not create taskbar test window");
++        std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
++        Ok(())
++    }
++
++    // Close the helper's input and wait so no test window survives a failure.
++    struct FixtureProcess(std::process::Child);
++
++    impl FixtureProcess {
++        fn start(title: &str) -> anyhow::Result<(Self, super::WindowIdentity)> {
++            let child = Self(
++                std::process::Command::new(std::env::current_exe()?)
++                    .args([
++                        "--exact",
++                        "taskbar_grouping::native::tests::taskbar_fixture_child",
++                    ])
++                    .env("WITS_TEST_WINDOW_TITLE", title)
++                    .stdin(std::process::Stdio::piped())
++                    .stdout(std::process::Stdio::null())
++                    .spawn()?,
++            );
++            for _ in 0..100 {
++                if let Some((window, _)) = super::list()?
++                    .into_iter()
++                    .find(|(window, caption)| window.process_id == child.0.id() && caption == title)
++                {
++                    return Ok((child, window));
++                }
++                std::thread::sleep(std::time::Duration::from_millis(50));
++            }
++            anyhow::bail!("The child window did not appear on the current Windows desktop");
++        }
++    }
++
++    impl Drop for FixtureProcess {
++        fn drop(&mut self) {
++            drop(self.0.stdin.take());
++            let _ = self.0.wait();
++        }
++    }
++
++    // Test production resume and matching with actual eligible windows in another process.
++    #[test]
++    fn restart_restores_live_windows_and_only_reconnects_unique_replacements() -> anyhow::Result<()>
++    {
++        let directory = tempfile::tempdir()?;
++        let path = directory.path();
++        let title = format!("WITS restart test {}", Uuid::new_v4());
++        let (original, window) = FixtureProcess::start(&title)?;
++        let project = projects::create(path, "Restart test")?;
++        projects::save_members(path, project.id, vec![window])?;
++        let restarted = TaskbarState::default();
++        restarted.apply(GroupRequest::Resume(project.id, false), path)?;
++        assert!(matches!(restarted.groups.lock().unwrap().get(&project.id),
++            Some(Group::Single(member)) if *member == window));
++        drop(original);
++
++        // A different title must leave the old slot pending.
++        let (_unrelated, _) = FixtureProcess::start("WITS unrelated window")?;
++        assert_eq!(projects::refresh_members(path)?[0].members, vec![window]);
++        let (replacement_process, replacement) = FixtureProcess::start(&title)?;
++
++        // Pause survives a restart. Resume enables a later unambiguous reconnect.
++        projects::set_paused(path, Some(project.id), true)?;
++        assert_eq!(projects::refresh_members(path)?[0].members, vec![window]);
++        restarted.reconcile();
++        restarted.apply(GroupRequest::Resume(project.id, true), path)?;
++        assert_eq!(
++            projects::refresh_members(path)?[0].members,
++            vec![replacement]
++        );
++        restarted.apply(GroupRequest::Resume(project.id, false), path)?;
++        assert!(matches!(restarted.groups.lock().unwrap().get(&project.id),
++            Some(Group::Single(member)) if *member == replacement));
++        drop(replacement_process);
++        restarted.reconcile();
++
++        // Closing one of two matching windows does not settle which one was intended.
++        let (_matching_process, matching) = FixtureProcess::start(&title)?;
++        let (duplicate, _) = FixtureProcess::start(&title)?;
++        let pending = projects::refresh_members(path)?.remove(0);
++        assert_eq!(pending.members, vec![replacement]);
++        assert!(pending.ambiguous.contains(&replacement));
++        drop(duplicate);
++        assert_eq!(
++            projects::refresh_members(path)?[0].members,
++            vec![replacement]
++        );
++        restarted.apply(GroupRequest::Select(vec![matching], Some(project.id)), path)?;
++        let resolved = projects::load(path)?.remove(0);
++        assert_eq!(resolved.members, vec![matching]);
++        assert!(resolved.ambiguous.is_empty());
++        Ok(())
++    }
++
+     // Use real HWNDs to isolate the persisted identity check from desktop visibility.
+     #[test]
+     fn saved_identity_survives_reload_but_expires_when_the_window_is_recreated()
+diff --git a/src-tauri/src/taskbar_grouping/projects.rs b/src-tauri/src/taskbar_grouping/projects.rs
+index 53d7f7b..3425f72 100644
+--- a/src-tauri/src/taskbar_grouping/projects.rs
++++ b/src-tauri/src/taskbar_grouping/projects.rs
+@@ -1,5 +1,6 @@
+-//! Persists project names and the exact windows selected for each project.
++//! Persists taskbar projects, live identities, and evidence for recognizing replacement windows.
+ 
++use std::collections::{HashMap, HashSet};
+ use std::fs::{self, File, OpenOptions};
+ use std::io;
+ use std::path::Path;
+@@ -9,7 +10,7 @@ use fs2::FileExt;
+ use serde::{Deserialize, Serialize};
+ use uuid::Uuid;
+ 
+-use super::native::WindowIdentity;
++use super::native::{self, WindowIdentity, WindowSelector};
+ 
+ const PROJECTS_FILE: &str = "taskbar-projects.json";
+ 
+@@ -22,6 +23,12 @@ pub(super) struct Project {
+     pub(super) paused: bool,
+     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+     pub(super) members: Vec<WindowIdentity>,
++    // Old files contain only exact identities. Learn rules from still-live windows.
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    selectors: Vec<(WindowIdentity, WindowSelector)>,
++    // Ambiguity stays pending even when one of the candidates later closes.
++    #[serde(default, skip_serializing_if = "HashSet::is_empty")]
++    pub(super) ambiguous: HashSet<WindowIdentity>,
+ }
+ 
+ // A missing file means there are no saved projects yet. Propagate corrupt or
+@@ -59,6 +66,8 @@ pub(super) fn create(directory: &Path, name: &str) -> Result<Project> {
+         name: name.to_owned(),
+         paused: false,
+         members: Vec::new(),
++        selectors: Vec::new(),
++        ambiguous: HashSet::new(),
+     });
+     save(directory, &projects)?;
+     projects.pop().context("The new project was not saved.")
+@@ -83,13 +92,127 @@ pub(super) fn save_members(directory: &Path, id: Uuid, members: Vec<WindowIdenti
+         .iter()
+         .position(|project| project.id == id)
+         .context("The selected taskbar project no longer exists.")?;
++    // Adding live windows must preserve assignments whose windows haven't returned.
++    let mut target = projects.remove(index);
+     for project in &mut projects {
+         project.members.retain(|window| !members.contains(window));
++        project
++            .selectors
++            .retain(|(window, _)| !members.contains(window));
++        project.ambiguous.retain(|window| !members.contains(window));
++    }
++    for window in members {
++        // A deliberate selection can resolve exactly one stale matching slot.
++        let selector = window.selector();
++        if let Some(rule) = &selector {
++            let mut pending = target.selectors.iter().filter(|(old, saved)| {
++                saved == rule && *old != window && old.is_current().ok() == Some(false)
++            });
++            if let Some((old, _)) = pending.next()
++                && pending.next().is_none()
++            {
++                let old = *old;
++                target.members.retain(|member| *member != old);
++                target.selectors.retain(|(member, _)| *member != old);
++                target.ambiguous.remove(&old);
++            }
++        }
++        if !target.members.contains(&window) {
++            target.members.push(window);
++        }
++        if !target.selectors.iter().any(|(known, _)| *known == window)
++            && let Some(selector) = selector
++        {
++            target.selectors.push((window, selector));
++        }
+     }
+-    projects[index].members = members;
++    projects.insert(index, target);
+     save(directory, &projects)
+ }
+ 
++// Refresh exact identities only when one saved rule has one unclaimed match.
++// A live but hidden window keeps its assignment and is never replaced here.
++pub(super) fn refresh_members(directory: &Path) -> Result<Vec<Project>> {
++    let _lock = lock(directory)?;
++    let mut projects = load(directory)?;
++    let mut changed = false;
++    let mut reserved = HashSet::new();
++    let mut stale = HashSet::new();
++    for project in &mut projects {
++        for &window in &project.members {
++            if window.is_current().ok() == Some(false) {
++                if !project.paused {
++                    stale.insert(window);
++                }
++                continue;
++            }
++            reserved.insert(window);
++            if !project.selectors.iter().any(|(known, _)| *known == window)
++                && let Some(selector) = window.selector()
++            {
++                project.selectors.push((window, selector));
++                changed = true;
++            }
++        }
++    }
++    let mut claims = HashMap::new();
++    for project in &projects {
++        for (_, selector) in &project.selectors {
++            *claims.entry(selector.clone()).or_insert(0usize) += 1;
++        }
++    }
++    let needed: HashSet<_> = projects
++        .iter()
++        .filter(|project| !project.paused)
++        .flat_map(|project| {
++            project
++                .selectors
++                .iter()
++                .filter(|(window, _)| !project.ambiguous.contains(window))
++        })
++        .filter(|(window, rule)| stale.contains(window) && claims.get(rule) == Some(&1))
++        .map(|(_, rule)| rule.clone())
++        .collect();
++    if !needed.is_empty() {
++        let mut candidates: HashMap<_, Option<_>> = HashMap::new();
++        for (window, _) in native::list()? {
++            if let Some(selector) = window.selector()
++                && needed.contains(&selector)
++            {
++                // Count occupied and elevated matches too. They still make
++                // the saved rule ambiguous even if WITS cannot assign them.
++                candidates
++                    .entry(selector)
++                    .and_modify(|entry| *entry = None)
++                    .or_insert(Some(window));
++            }
++        }
++        for project in projects.iter_mut().filter(|project| !project.paused) {
++            for (old, selector) in &mut project.selectors {
++                if stale.contains(old) && candidates.get(selector) == Some(&None) {
++                    changed |= project.ambiguous.insert(*old);
++                }
++                if stale.contains(old)
++                    && !project.ambiguous.contains(old)
++                    && let Some(Some(window)) = candidates.get(selector)
++                    && !reserved.contains(window)
++                    && window.selector().as_ref() == Some(selector)
++                    && let Some(member) = project.members.iter_mut().find(|member| **member == *old)
++                {
++                    *member = *window;
++                    *old = *window;
++                    reserved.insert(*window);
++                    changed = true;
++                }
++            }
++        }
++    }
++    if changed {
++        save(directory, &projects)?;
++    }
++    Ok(projects)
++}
++
+ // Forget one exact window while retaining the project's name and other assignments.
+ pub(super) fn remove_member(directory: &Path, id: Uuid, window: WindowIdentity) -> Result<()> {
+     let _lock = lock(directory)?;
+@@ -99,6 +222,8 @@ pub(super) fn remove_member(directory: &Path, id: Uuid, window: WindowIdentity)
+         .find(|project| project.id == id)
+         .context("The selected taskbar project no longer exists.")?;
+     project.members.retain(|member| *member != window);
++    project.selectors.retain(|(member, _)| *member != window);
++    project.ambiguous.remove(&window);
+     save(directory, &projects)
+ }
+ 
+@@ -130,6 +255,8 @@ pub(super) fn forget_members(directory: &Path, id: Uuid) -> Result<()> {
+     for project in &mut projects {
+         if project.id == id && (!project.members.is_empty() || project.paused) {
+             project.members.clear();
++            project.selectors.clear();
++            project.ambiguous.clear();
+             project.paused = false;
+             changed = true;
+         }
+diff --git a/src/api/taskbar-grouping.ts b/src/api/taskbar-grouping.ts
+index 7a75a6a..2c2cf2c 100644
+--- a/src/api/taskbar-grouping.ts
++++ b/src/api/taskbar-grouping.ts
+@@ -12,7 +12,7 @@ export type TaskbarWindow = {
+ };
+ 
+ // Saved project IDs survive across application sessions and window changes.
+-export type TaskbarProject = { id: string; name: string; active: boolean; paused: boolean; assignedWindowIds: string[] };
++export type TaskbarProject = { id: string; name: string; active: boolean; paused: boolean; assignedWindowIds: string[]; ambiguousWindowCount: number };
+ 
+ // Keep the editor and close handler on the same Windows capability check.
+ export function supportsTaskbarGrouping() {
+diff --git a/src/pages/taskbar-grouping/TaskbarGroupingPage.vue b/src/pages/taskbar-grouping/TaskbarGroupingPage.vue
+index 9284222..911d3dd 100644
+--- a/src/pages/taskbar-grouping/TaskbarGroupingPage.vue
++++ b/src/pages/taskbar-grouping/TaskbarGroupingPage.vue
+@@ -76,6 +76,7 @@ const projectGroups = computed(() => {
+       name: "Untitled group",
+       active: window.grouped,
+       paused: false,
++      ambiguousWindowCount: 0,
+       assignedWindowIds: [],
+       closedWindowCount: 0,
+       members: [],
+@@ -518,7 +519,11 @@ function restoreDeleteFocus() {
+                     <span>{{ member.title }}<template v-if="member.appName"> ({{ member.appName }})</template></span>
+                   </li>
+                 </ul>
+-                <p v-if="group.closedWindowCount" class="taskbar-project-window tool-card-description">
++                <!-- Ambiguous matches stay pending until the user selects the intended window. -->
++                <p v-if="group.ambiguousWindowCount" class="tool-card-description">
++                  Multiple windows matched. Choose the intended window to reconnect it.
++                </p>
++                <p v-else-if="group.closedWindowCount" class="taskbar-project-window tool-card-description">
+                   <StatusPulse tone="error" />
+                   <span>
+                     {{ group.closedWindowCount }} {{ group.closedWindowCount === 1 ? "assigned window is closed or hidden" : "assigned windows are closed or hidden" }}

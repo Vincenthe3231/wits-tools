@@ -29,9 +29,9 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetShellWindow, GetWindow,
-    GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_APPWINDOW,
+    EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW, GetShellWindow,
+    GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync, WS_EX_APPWINDOW,
     WS_EX_TOOLWINDOW,
 };
 
@@ -41,6 +41,15 @@ pub(super) struct WindowIdentity {
     pub(super) process_id: u32,
     thread_id: u32,
     process_started: u64,
+}
+
+// A replacement must agree on the executable, window class, and selected title.
+// Keep this separate from the exact identity used to restore shell properties.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub(super) struct WindowSelector {
+    executable: String,
+    class: String,
+    title: String,
 }
 
 pub(super) fn process_integrity(pid: u32) -> Option<u32> {
@@ -173,6 +182,14 @@ impl WindowIdentity {
     // Return only the executable name. The picker needs an app label, and it
     // can still show the window title when the process name is unavailable.
     pub(super) fn app_name(self) -> Option<String> {
+        self.executable().and_then(|image| {
+            Path::new(&image)
+                .file_stem()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+    }
+
+    fn executable(self) -> Option<String> {
         let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, self.process_id) };
         if process.is_null() {
             return None;
@@ -185,10 +202,28 @@ impl WindowIdentity {
         if read == 0 {
             return None;
         }
-        let image = String::from_utf16_lossy(&path[..length as usize]);
-        Path::new(&image)
-            .file_stem()
-            .map(|name| name.to_string_lossy().into_owned())
+        String::from_utf16(&path[..length as usize]).ok()
+    }
+
+    // Recheck the live identity around inspection so a recycled handle cannot
+    // supply evidence for the old window.
+    pub(super) fn selector(self) -> Option<WindowSelector> {
+        if !self.is_current().ok()? {
+            return None;
+        }
+        let hwnd = self.handle as HWND;
+        let mut class = [0; 256];
+        let length = unsafe { GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) };
+        let title = window_title(hwnd)?;
+        let executable = self.executable()?;
+        if length <= 0 || !self.is_current().ok()? {
+            return None;
+        }
+        Some(WindowSelector {
+            executable: executable.to_lowercase(),
+            class: String::from_utf16(&class[..length as usize]).ok()?,
+            title,
+        })
     }
 
     fn property_store(self) -> windows_core::Result<IPropertyStore> {
@@ -234,6 +269,14 @@ impl WindowIdentity {
         unsafe { store.SetValue(&PKEY_AppUserModel_ID, &*value)? };
         Ok(())
     }
+}
+
+// Use the full caption for matching and drop empty or unreadable captions.
+fn window_title(window: HWND) -> Option<String> {
+    let capacity = unsafe { GetWindowTextLengthW(window) }.clamp(0, 32_767) + 1;
+    let mut title = vec![0; capacity as usize];
+    let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), capacity) };
+    (length > 0).then(|| String::from_utf16_lossy(&title[..length as usize]))
 }
 
 // Exclude shell, tool, and ordinary owned windows. A minimized top-level
@@ -283,15 +326,7 @@ pub(super) fn list() -> io::Result<Vec<(WindowIdentity, String)>> {
             if window_id.process_id == std::process::id() {
                 return None;
             }
-            let capacity = unsafe { GetWindowTextLengthW(window) }.clamp(0, 32_767) + 1;
-            let mut title = vec![0; capacity as usize];
-            let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), capacity) };
-            (length > 0).then(|| {
-                (
-                    window_id,
-                    String::from_utf16_lossy(&title[..length as usize]),
-                )
-            })
+            window_title(window).map(|title| (window_id, title))
         })
         .collect())
 }
@@ -347,13 +382,15 @@ mod tests {
     use std::ptr::{null, null_mut};
 
     use uuid::Uuid;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WS_EX_NOACTIVATE, WS_POPUP, WS_VISIBLE,
+    };
     use windows_sys::w;
 
     use super::super::recovery::{
         Member, RecoveryJournal, RecoveryPlan, activation_app_id, reset_missing_identity,
     };
-    use super::super::{Group, TaskbarState, projects};
+    use super::super::{Group, GroupRequest, TaskbarState, projects};
     use super::{HWND, identity, with_com};
 
     // A disposable native window lets the test verify the actual Shell
@@ -385,6 +422,124 @@ mod tests {
         fn drop(&mut self) {
             unsafe { DestroyWindow(self.0) };
         }
+    }
+
+    // A separate process keeps the fixture eligible without touching user windows.
+    #[test]
+    fn taskbar_fixture_child() -> anyhow::Result<()> {
+        let Ok(title) = std::env::var("WITS_TEST_WINDOW_TITLE") else {
+            return Ok(());
+        };
+        let title: Vec<_> = title.encode_utf16().chain([0]).collect();
+        let _window = Window(unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                title.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                -32_000,
+                -32_000,
+                10,
+                10,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        });
+        anyhow::ensure!(!_window.0.is_null(), "Could not create taskbar test window");
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
+        Ok(())
+    }
+
+    // Close the helper's input and wait so no test window survives a failure.
+    struct FixtureProcess(std::process::Child);
+
+    impl FixtureProcess {
+        fn start(title: &str) -> anyhow::Result<(Self, super::WindowIdentity)> {
+            let child = Self(
+                std::process::Command::new(std::env::current_exe()?)
+                    .args([
+                        "--exact",
+                        "taskbar_grouping::native::tests::taskbar_fixture_child",
+                    ])
+                    .env("WITS_TEST_WINDOW_TITLE", title)
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .spawn()?,
+            );
+            for _ in 0..100 {
+                if let Some((window, _)) = super::list()?
+                    .into_iter()
+                    .find(|(window, caption)| window.process_id == child.0.id() && caption == title)
+                {
+                    return Ok((child, window));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            anyhow::bail!("The child window did not appear on the current Windows desktop");
+        }
+    }
+
+    impl Drop for FixtureProcess {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.wait();
+        }
+    }
+
+    // Test production resume and matching with actual eligible windows in another process.
+    #[test]
+    fn restart_restores_live_windows_and_only_reconnects_unique_replacements() -> anyhow::Result<()>
+    {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path();
+        let title = format!("WITS restart test {}", Uuid::new_v4());
+        let (original, window) = FixtureProcess::start(&title)?;
+        let project = projects::create(path, "Restart test")?;
+        projects::save_members(path, project.id, vec![window])?;
+        let restarted = TaskbarState::default();
+        restarted.apply(GroupRequest::Resume(project.id, false), path)?;
+        assert!(matches!(restarted.groups.lock().unwrap().get(&project.id),
+            Some(Group::Single(member)) if *member == window));
+        drop(original);
+
+        // A different title must leave the old slot pending.
+        let (_unrelated, _) = FixtureProcess::start("WITS unrelated window")?;
+        assert_eq!(projects::refresh_members(path)?[0].members, vec![window]);
+        let (replacement_process, replacement) = FixtureProcess::start(&title)?;
+
+        // Pause survives a restart. Resume enables a later unambiguous reconnect.
+        projects::set_paused(path, Some(project.id), true)?;
+        assert_eq!(projects::refresh_members(path)?[0].members, vec![window]);
+        restarted.reconcile();
+        restarted.apply(GroupRequest::Resume(project.id, true), path)?;
+        assert_eq!(
+            projects::refresh_members(path)?[0].members,
+            vec![replacement]
+        );
+        restarted.apply(GroupRequest::Resume(project.id, false), path)?;
+        assert!(matches!(restarted.groups.lock().unwrap().get(&project.id),
+            Some(Group::Single(member)) if *member == replacement));
+        drop(replacement_process);
+        restarted.reconcile();
+
+        // Closing one of two matching windows does not settle which one was intended.
+        let (_matching_process, matching) = FixtureProcess::start(&title)?;
+        let (duplicate, _) = FixtureProcess::start(&title)?;
+        let pending = projects::refresh_members(path)?.remove(0);
+        assert_eq!(pending.members, vec![replacement]);
+        assert!(pending.ambiguous.contains(&replacement));
+        drop(duplicate);
+        assert_eq!(
+            projects::refresh_members(path)?[0].members,
+            vec![replacement]
+        );
+        restarted.apply(GroupRequest::Select(vec![matching], Some(project.id)), path)?;
+        let resolved = projects::load(path)?.remove(0);
+        assert_eq!(resolved.members, vec![matching]);
+        assert!(resolved.ambiguous.is_empty());
+        Ok(())
     }
 
     // Use real HWNDs to isolate the persisted identity check from desktop visibility.

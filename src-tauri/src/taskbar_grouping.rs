@@ -27,6 +27,7 @@ const RECOVERY_DIRECTORY: &str = "taskbar-recovery";
 pub(crate) struct TaskbarState {
     groups: Mutex<HashMap<Uuid, Group>>,
     exiting: AtomicBool,
+    startup_finished: AtomicBool,
 }
 
 // A single assigned window keeps its normal Windows identity.
@@ -61,6 +62,7 @@ pub(crate) struct SavedProject {
     name: String,
     active: bool,
     paused: bool,
+    ambiguous_window_count: usize,
     assigned_window_ids: Vec<String>,
 }
 
@@ -280,21 +282,23 @@ impl TaskbarState {
                     }
                     projects::set_paused(data_directory, Some(id), false)?;
                 }
-                if groups.contains_key(&id) {
-                    return Ok(id);
-                }
                 let mut seen = HashSet::new();
                 let mut windows = Vec::new();
                 for window in project.members {
                     if seen.insert(window)
                         && window.is_current().unwrap_or(false)
                         && window.is_selectable()
-                        && !groups.values().any(|group| group.contains(window))
+                        && !groups
+                            .iter()
+                            .any(|(owner, group)| *owner != id && group.contains(window))
                     {
                         windows.push(window);
                     }
                 }
-                if windows.len() < 2 {
+                if windows.is_empty() {
+                    return Ok(id);
+                }
+                if windows.len() == 1 && !matches!(groups.get(&id), Some(Group::Grouped(_))) {
                     if let Some(window) = windows.pop() {
                         groups.insert(id, Group::Single(window));
                     }
@@ -369,13 +373,15 @@ impl TaskbarState {
                 if let Some(Group::Grouped(group)) = groups.get(&group_id) {
                     group.restore()?;
                 }
-                projects::save_members(data_directory, group_id, vec![window])
-                    .context("Could not remember the project’s selected window.")?;
+                if remember {
+                    projects::save_members(data_directory, group_id, vec![window])
+                        .context("Could not remember the project’s selected window.")?;
+                }
                 groups.insert(group_id, Group::Single(window));
                 return Ok(group_id);
             }
             if let Some(Group::Grouped(group)) = groups.get_mut(&group_id) {
-                group.add_members(members, data_directory, group_id)?;
+                group.add_members(members, remember.then_some((data_directory, group_id)))?;
                 return Ok(group_id);
             }
 
@@ -620,6 +626,36 @@ impl TaskbarState {
             Ok(())
         });
     }
+
+    // Keep trying saved projects even when none of them currently owns a live window.
+    fn reconnect(&self, directory: &Path) -> Result<()> {
+        if !self.startup_finished.load(Ordering::Acquire)
+            || self.exiting.load(Ordering::SeqCst)
+            || native::has_other_wits_process()?
+        {
+            return Ok(());
+        }
+        let projects = {
+            let _groups = self
+                .groups
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Taskbar grouping state is unavailable."))?;
+            projects::refresh_members(directory)?
+        };
+        for project in projects
+            .into_iter()
+            .filter(|project| !project.paused && !project.members.is_empty())
+        {
+            if let Err(error) = self.apply(GroupRequest::Resume(project.id, false), directory) {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "Could not reconnect taskbar project “{}”: {error:#}",
+                    project.name
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Group {
@@ -673,7 +709,11 @@ impl ActiveGroup {
         Ok(remaining)
     }
 
-    fn add_members(&mut self, additions: Vec<Member>, directory: &Path, id: Uuid) -> Result<()> {
+    fn add_members(
+        &mut self,
+        additions: Vec<Member>,
+        remember: Option<(&Path, Uuid)>,
+    ) -> Result<()> {
         let mut next = RecoveryPlan {
             group_app_id: self.plan.group_app_id.clone(),
             members: self
@@ -692,7 +732,12 @@ impl ActiveGroup {
             &next.group_app_id,
             &next.members[start..],
         )
-        .and_then(|()| Self::remember_plan(&next, directory, id));
+        .and_then(|()| {
+            if let Some((directory, id)) = remember {
+                Self::remember_plan(&next, directory, id)?;
+            }
+            Ok(())
+        });
         if let Err(error) = result {
             if let Err(rollback) = next.restore_members(&next.members[start..]) {
                 let app_id = next.group_app_id.as_slice();
@@ -780,15 +825,22 @@ impl ActiveGroup {
     }
 }
 
-// Only check assigned windows here. The visible editor enumerates open windows
-// separately, so idle work stays small and grouping continues across navigation.
+// Reconcile live state frequently and scan for replacements on a slower cadence.
 pub(crate) fn monitor_membership(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
+        let mut tick = 0;
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
+            tick = (tick + 1) % 4;
             let handle = app.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                handle.state::<TaskbarState>().reconcile();
+                let state = handle.state::<TaskbarState>();
+                state.reconcile();
+                if tick == 0
+                    && let Ok(directory) = handle.path().app_local_data_dir()
+                {
+                    let _ = state.reconnect(&directory);
+                }
                 let _ = wheel::refresh(&handle);
             })
             .await;
@@ -830,6 +882,7 @@ pub(crate) async fn taskbar_list_projects(app: AppHandle) -> Result<Vec<SavedPro
                     name: project.name,
                     active,
                     paused: project.paused,
+                    ambiguous_window_count: project.ambiguous.len(),
                     // Use the same opaque IDs as the live window list so the UI
                     // can recognize windows that apps hide instead of destroying.
                     assigned_window_ids: project
@@ -1004,6 +1057,11 @@ pub(crate) fn recover_on_startup(app: AppHandle) {
             }
             first_error.map_or(Ok(()), Err)
         })();
+        // The monitor can retry after startup even when the earlier writer outlasts
+        // the initial recovery window.
+        app.state::<TaskbarState>()
+            .startup_finished
+            .store(true, Ordering::Release);
         if let Err(error) = result {
             let _ = writeln!(
                 std::io::stderr(),

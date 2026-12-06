@@ -12,7 +12,7 @@ export type TaskbarWindow = {
 };
 
 // Saved project IDs survive across application sessions and window changes.
-export type TaskbarProject = { id: string; name: string; active: boolean; paused: boolean; assignedWindowIds: string[] };
+export type TaskbarProject = { id: string; name: string; active: boolean; paused: boolean; assignedWindowIds: string[]; ambiguousWindowCount: number };
 
 // Keep the editor and close handler on the same Windows capability check.
 export function supportsTaskbarGrouping() {
