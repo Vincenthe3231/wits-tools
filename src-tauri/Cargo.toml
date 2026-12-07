@@ -52,6 +52,10 @@ age = "0.11"
 fs2 = "0.4"
 zeroize = "1"
 
+[dev-dependencies]
+# Used by the disposable Vault storage example.
+chacha20poly1305 = "0.10.1"
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
