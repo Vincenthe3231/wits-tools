@@ -51,6 +51,18 @@ let liveReadPending = false;
 let windowsRead = 0;
 let projectsRead = 0;
 
+// Remember which assignments were already missing across app restarts. Keep
+// the current animation on the page only while this visit is active.
+const CLOSED_WINDOWS_STORAGE_KEY = "wits-tools:taskbar-closed-windows";
+const closedWindowPulses = ref(new Map<string, number>());
+let nextPulseId = 0;
+let seenClosedWindows: Record<string, string[]> = {};
+try {
+  seenClosedWindows = JSON.parse(localStorage.getItem(CLOSED_WINDOWS_STORAGE_KEY) ?? "{}") ?? {};
+} catch {
+  // The cue still works during this app session if local storage is unavailable.
+}
+
 // Already grouped windows stay visible in their current group and cannot be
 // selected for a second one. Sort by title to keep refreshes predictable.
 const availableWindows = computed(() => windows.value.filter((window) => !window.groupId));
@@ -63,9 +75,9 @@ const projectGroups = computed(() => {
   const groups = new Map(projects.value.map((project) =>
     [project.id, {
       ...project,
-      closedWindowCount: hasWindowSnapshot.value
-        ? project.assignedWindowIds.filter((id) => !openIds.has(id)).length
-        : 0,
+      closedWindowIds: hasWindowSnapshot.value
+        ? project.assignedWindowIds.filter((id) => !openIds.has(id))
+        : [],
       members: [] as TaskbarWindow[],
     }]
   ));
@@ -78,7 +90,7 @@ const projectGroups = computed(() => {
       paused: false,
       ambiguousWindowCount: 0,
       assignedWindowIds: [],
-      closedWindowCount: 0,
+      closedWindowIds: [],
       members: [],
     };
     group.members.push(window);
@@ -136,13 +148,54 @@ async function loadProjects() {
   }
 }
 
+// Compare complete snapshots so independent project and window reads cannot
+// replay a cue for an assignment that the other read is about to resolve.
+async function loadSnapshot() {
+  const action = pending.value;
+  await Promise.all([loadWindows(), loadProjects()]);
+  if (!visible || document.hidden || pending.value !== action || refreshError.value || projectRefreshError.value) return;
+
+  const missing = new Map<string, string[]>();
+  const projectsWithCue = new Set<string>();
+  for (const { id, closedWindowIds, ambiguousWindowCount } of projectGroups.value) {
+    if (!closedWindowIds.length) continue;
+    const savedIds = seenClosedWindows[id];
+    const seenIds = Array.isArray(savedIds) ? savedIds : [];
+    // The ambiguity message takes priority. Preserve only cues already shown.
+    if (ambiguousWindowCount) {
+      const stillClosed = seenIds.filter((windowId) => closedWindowIds.includes(windowId));
+      if (stillClosed.length) missing.set(id, stillClosed);
+      continue;
+    }
+    missing.set(id, closedWindowIds);
+    projectsWithCue.add(id);
+    if (closedWindowIds.some((windowId) => !seenIds.includes(windowId))) {
+      closedWindowPulses.value.set(id, ++nextPulseId);
+    }
+  }
+  for (const id of closedWindowPulses.value.keys()) {
+    if (!projectsWithCue.has(id)) closedWindowPulses.value.delete(id);
+  }
+
+  // Prune reopened and forgotten assignments so a later closure can pulse again.
+  const snapshot = Object.fromEntries(missing);
+  const stored = JSON.stringify(snapshot);
+  if (stored === JSON.stringify(seenClosedWindows)) return;
+  seenClosedWindows = snapshot;
+  try {
+    localStorage.setItem(CLOSED_WINDOWS_STORAGE_KEY, stored);
+  } catch {
+    // In-memory acknowledgement still covers polling and navigation.
+  }
+}
+
 // Background reads leave the controls interactive. Mutations invalidate
 // outstanding reads and fetch a fresh snapshot of the committed state.
 async function readLiveWindows() {
   if (pending.value || liveReadPending || document.hidden) return;
   liveReadPending = true;
   try {
-    await Promise.all([loadWindows(), loadProjects()]);
+    await loadSnapshot();
   } finally {
     liveReadPending = false;
   }
@@ -152,7 +205,7 @@ async function readLiveWindows() {
 async function refresh() {
   if (!supported || pending.value) return;
   pending.value = "refresh";
-  await Promise.all([loadWindows(), loadProjects()]);
+  await loadSnapshot();
   pending.value = null;
 }
 
@@ -169,16 +222,25 @@ async function updateWheel(enabled?: boolean) {
   }
 }
 
+// A hidden workspace can keep the same webview alive when it is reopened.
+function handleVisibilityChange() {
+  if (document.hidden) closedWindowPulses.value.clear();
+  else void readLiveWindows();
+}
+
 onActivated(() => {
   visible = true;
   if (!supported) return;
+  document.addEventListener("visibilitychange", handleVisibilityChange);
   void refresh();
   void updateWheel();
   liveRefresh = setInterval(() => { void readLiveWindows(); }, 500);
 });
 onDeactivated(() => {
   visible = false;
+  document.removeEventListener("visibilitychange", handleVisibilityChange);
   clearInterval(liveRefresh);
+  closedWindowPulses.value.clear();
 });
 
 // Move focus only after a successful change whose controls may have disappeared.
@@ -209,7 +271,7 @@ async function changeGroups(
     }
     actionError.value = { action, message };
   }
-  await Promise.all([loadWindows(), loadProjects()]);
+  await loadSnapshot();
   pending.value = null;
   await nextTick();
   if (changed && visible) {
@@ -259,6 +321,8 @@ function groupSelected() {
     "group",
     async () => {
       await taskbarGrouping.applyGroup(ids, project.id);
+      // A successful addition clears the cue for this project only.
+      closedWindowPulses.value.delete(project.id);
       selectedIds.value = [];
       selectedProjectId.value = undefined;
     },
@@ -327,7 +391,7 @@ async function deleteProject() {
       ? "Windows could not restore the project's taskbar buttons. Try again."
       : "Could not delete the saved project. Try again.";
   } finally {
-    await Promise.all([loadWindows(), loadProjects()]);
+    await loadSnapshot();
     pending.value = null;
   }
 }
@@ -523,10 +587,13 @@ function restoreDeleteFocus() {
                 <p v-if="group.ambiguousWindowCount" class="tool-card-description">
                   Multiple windows matched. Choose the intended window to reconnect it.
                 </p>
-                <p v-else-if="group.closedWindowCount" class="taskbar-project-window tool-card-description">
-                  <StatusPulse tone="error" />
+                <p
+                  v-else-if="group.closedWindowIds.length && closedWindowPulses.has(group.id)"
+                  class="taskbar-project-window tool-card-description"
+                >
+                  <StatusPulse :key="closedWindowPulses.get(group.id)" tone="error" once />
                   <span>
-                    {{ group.closedWindowCount }} {{ group.closedWindowCount === 1 ? "assigned window is closed or hidden" : "assigned windows are closed or hidden" }}
+                    {{ group.closedWindowIds.length }} {{ group.closedWindowIds.length === 1 ? "assigned window is closed or hidden" : "assigned windows are closed or hidden" }}
                   </span>
                 </p>
                 <p v-else-if="!group.members.length" class="tool-card-description">

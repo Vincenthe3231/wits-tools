@@ -1,10 +1,14 @@
 <!-- Adds a status pulse beside text that describes the state. -->
 <script setup lang="ts">
-defineProps<{ tone?: "success" | "error" }>();
+defineProps<{ tone?: "success" | "error"; once?: boolean }>();
 </script>
 
 <template>
-  <span class="status-pulse" :class="{ 'status-pulse-error': tone === 'error' }" aria-hidden="true"></span>
+  <span
+    class="status-pulse"
+    :class="{ 'status-pulse-error': tone === 'error', 'status-pulse-once': once }"
+    aria-hidden="true"
+  ></span>
 </template>
 
 <style scoped>
@@ -39,6 +43,12 @@ defineProps<{ tone?: "success" | "error" }>();
   width: 1rem;
   height: 1rem;
   animation: status-pulse 1.6s ease-out infinite;
+}
+
+/* A one-time cue leaves only the steady dot after the ring fades. */
+.status-pulse-once::after {
+  animation-iteration-count: 1;
+  animation-fill-mode: both;
 }
 
 @keyframes status-pulse {
