@@ -54,6 +54,20 @@ impl Commit {
     }
 }
 
+// Empty slots are expected in a freshly created container. A populated slot
+// that fails authentication is evidence that a commit record may be damaged.
+enum Record<T> {
+    Empty,
+    Invalid,
+    Verified(T),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum OpenMode {
+    Normal,
+    ReadOnlyRecovery,
+}
+
 // Run the experiment with one writer and a fresh per-container key held in
 // memory. This file layout and key handling are for disposable data only.
 fn main() -> Result<()> {
@@ -84,9 +98,20 @@ fn main() -> Result<()> {
     file.sync_all()?;
     drop(file);
 
+    // Keep a complete older copy to distinguish normal backup use from recovery
+    // inside a container that has a damaged commit record.
+    let backup = scratch.path().join("intact-older-backup.bin");
+    std::fs::copy(&path, &backup)?;
+
     // The read consults the commit records, then seeks directly to block 1.
     let target = 1;
-    check_reopen(&path, &cipher, target, 0, &original[target])?;
+    check_reopen(
+        &path,
+        &cipher,
+        target,
+        (0, OpenMode::Normal),
+        &original[target],
+    )?;
 
     // Prepare an update to the inactive copy. Keep the original commit live
     // until the new block has been flushed and a new commit can be published.
@@ -104,11 +129,23 @@ fn main() -> Result<()> {
     // make the fault reproducible without depending on the OS write cache.
     persist(&path, data_offset, &data_record[..data_record.len() / 2])?;
     println!("Simulated interruption during block write.");
-    check_reopen(&path, &cipher, target, 0, &original[target])?;
+    check_reopen(
+        &path,
+        &cipher,
+        target,
+        (0, OpenMode::Normal),
+        &original[target],
+    )?;
 
     persist(&path, data_offset, &data_record)?;
     println!("Simulated interruption after flushing data, before publishing the commit.");
-    check_reopen(&path, &cipher, target, 0, &original[target])?;
+    check_reopen(
+        &path,
+        &cipher,
+        target,
+        (0, OpenMode::Normal),
+        &original[target],
+    )?;
 
     persist(
         &path,
@@ -116,12 +153,18 @@ fn main() -> Result<()> {
         &commit_record[..commit_record.len() / 2],
     )?;
     println!("Simulated interruption during commit write.");
-    check_reopen(&path, &cipher, target, 0, &original[target])?;
+    check_reopen(
+        &path,
+        &cipher,
+        target,
+        (0, OpenMode::ReadOnlyRecovery),
+        &original[target],
+    )?;
 
     persist(&path, commit_offset, &commit_record)?;
     println!("Published and flushed the complete commit.");
-    check_reopen(&path, &cipher, target, 1, &updated)?;
-    check_reopen(&path, &cipher, 2, 1, &original[2])?;
+    check_reopen(&path, &cipher, target, (1, OpenMode::Normal), &updated)?;
+    check_reopen(&path, &cipher, 2, (1, OpenMode::Normal), &original[2])?;
 
     // Once a commit is valid, a corrupt block must fail authentication. The
     // reader must not silently serve the previous revision of that block.
@@ -131,13 +174,58 @@ fn main() -> Result<()> {
         &[data_record[NONCE_BYTES] ^ 1],
     )?;
     let mut file = File::open(&path)?;
-    let commit = load_commit(&mut file, &cipher)?;
-    ensure!(commit.sequence == 1, "expected the newest commit");
+    let (commit, mode) = load_commit(&mut file, &cipher)?;
+    ensure!(
+        commit.sequence == 1 && mode == OpenMode::Normal,
+        "expected the latest verified commit"
+    );
     ensure!(
         read_block(&mut file, &cipher, commit, target)?.is_none(),
         "corrupt committed block was accepted"
     );
     println!("Rejected the corrupt committed block without falling back to old data.");
+    drop(file);
+
+    // Restore the data block and damage only the published commit. Its bytes
+    // cannot establish whether the damage happened during or after publication.
+    persist(&path, data_offset, &data_record)?;
+    persist(
+        &path,
+        commit_offset + NONCE_BYTES as u64,
+        &[commit_record[NONCE_BYTES] ^ 1],
+    )?;
+    println!("Damaged the commit record after verifying the published update.");
+    check_reopen(
+        &path,
+        &cipher,
+        target,
+        (0, OpenMode::ReadOnlyRecovery),
+        &original[target],
+    )?;
+
+    // Restore and verify the complete commit before erasing its entire slot.
+    // A zeroed slot looks unused to this prototype, even after a valid commit.
+    persist(&path, commit_offset, &commit_record)?;
+    check_reopen(&path, &cipher, target, (1, OpenMode::Normal), &updated)?;
+    persist(&path, commit_offset, &[0; SLOT_BYTES as usize])?;
+    println!("Erased the entire slot for the verified commit 1.");
+    check_reopen(
+        &path,
+        &cipher,
+        target,
+        (0, OpenMode::Normal),
+        &original[target],
+    )?;
+    println!("Observed a normal open with commit 0 after complete slot erasure.");
+
+    println!("Opening the intact older backup.");
+    check_reopen(
+        &backup,
+        &cipher,
+        target,
+        (0, OpenMode::Normal),
+        &original[target],
+    )?;
     Ok(())
 }
 
@@ -172,19 +260,22 @@ fn seal(cipher: &XChaCha20Poly1305, offset: u64, revision: u64, data: &[u8]) -> 
     Ok(record)
 }
 
-// Keep I/O errors distinct from authentication failures. An invalid commit
-// candidate is recoverable, while a bad record named by a valid commit is not.
+// An all-zero record is an unused slot in this prototype. Preserve I/O errors
+// so unreadable storage cannot be classified as an authentication failure.
 fn read_record<const N: usize>(
     file: &mut File,
     cipher: &XChaCha20Poly1305,
     offset: u64,
     revision: u64,
-) -> Result<Option<[u8; N]>> {
+) -> Result<Record<[u8; N]>> {
     let mut nonce = XNonce::default();
     let mut ciphertext = vec![0; N + TAG_BYTES];
     file.seek(SeekFrom::Start(offset))?;
     file.read_exact(&mut nonce)?;
     file.read_exact(&mut ciphertext)?;
+    if nonce.iter().chain(&ciphertext).all(|&byte| byte == 0) {
+        return Ok(Record::Empty);
+    }
     Ok(cipher
         .decrypt(
             &nonce,
@@ -194,19 +285,39 @@ fn read_record<const N: usize>(
             },
         )
         .ok()
-        .and_then(|plaintext| plaintext.try_into().ok()))
+        .and_then(|plaintext| plaintext.try_into().ok())
+        .map_or(Record::Invalid, Record::Verified))
 }
 
-fn load_commit(file: &mut File, cipher: &XChaCha20Poly1305) -> Result<Commit> {
-    let first = read_record(file, cipher, 0, 0)?.map(Commit::decode);
-    let second = read_record(file, cipher, SLOT_BYTES, 0)?.map(Commit::decode);
-    first
-        .into_iter()
-        .chain(second)
-        .max_by_key(|commit| commit.sequence)
-        .context("no authenticated commit")
+// Only authenticated commits have a trustworthy sequence. If the other slot
+// is damaged, offer the verified commit for read-only recovery regardless of
+// which commit may have occupied the damaged slot.
+fn load_commit(file: &mut File, cipher: &XChaCha20Poly1305) -> Result<(Commit, OpenMode)> {
+    let first = read_record(file, cipher, 0, 0)?;
+    let second = read_record(file, cipher, SLOT_BYTES, 0)?;
+    match (first, second) {
+        (Record::Verified(first), Record::Verified(second)) => {
+            let first = Commit::decode(first);
+            let second = Commit::decode(second);
+            let latest = if first.sequence > second.sequence {
+                first
+            } else {
+                second
+            };
+            Ok((latest, OpenMode::Normal))
+        }
+        (Record::Verified(bytes), Record::Empty) | (Record::Empty, Record::Verified(bytes)) => {
+            Ok((Commit::decode(bytes), OpenMode::Normal))
+        }
+        (Record::Verified(bytes), Record::Invalid) | (Record::Invalid, Record::Verified(bytes)) => {
+            Ok((Commit::decode(bytes), OpenMode::ReadOnlyRecovery))
+        }
+        _ => anyhow::bail!("no authenticated commit"),
+    }
 }
 
+// Read only the revision named by the verified commit. A bad selected record
+// must fail the read even if an older copy of the block is still on disk.
 fn read_block(
     file: &mut File,
     cipher: &XChaCha20Poly1305,
@@ -214,7 +325,10 @@ fn read_block(
     block: usize,
 ) -> Result<Option<Block>> {
     let revision = commit.revisions[block];
-    read_record(file, cipher, block_offset(block, revision), revision)
+    match read_record(file, cipher, block_offset(block, revision), revision)? {
+        Record::Verified(block) => Ok(Some(block)),
+        Record::Empty | Record::Invalid => Ok(None),
+    }
 }
 
 // Open a fresh file handle before each verification so recovery depends only
@@ -223,12 +337,19 @@ fn check_reopen(
     path: &Path,
     cipher: &XChaCha20Poly1305,
     block: usize,
-    sequence: u64,
+    expected_open: (u64, OpenMode),
     expected: &Block,
 ) -> Result<()> {
     let mut file = File::open(path)?;
-    let commit = load_commit(&mut file, cipher)?;
+    let (commit, mode) = load_commit(&mut file, cipher)?;
+    let (sequence, expected_mode) = expected_open;
     ensure!(commit.sequence == sequence, "unexpected commit sequence");
+    ensure!(mode == expected_mode, "unexpected open mode: {mode:?}");
+    if mode == OpenMode::ReadOnlyRecovery {
+        println!(
+            "Read-only recovery. A commit record is damaged. Data may be from an earlier state."
+        );
+    }
     let actual =
         read_block(&mut file, cipher, commit, block)?.context("block authentication failed")?;
     ensure!(&actual == expected, "unexpected contents for block {block}");
