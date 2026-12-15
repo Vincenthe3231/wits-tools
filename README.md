@@ -2,6 +2,18 @@
 
 WITS Tools is a desktop app built with Tauri, Rust, Vue, TypeScript, and Vite. Bun runs the frontend scripts.
 
+## Editor browser tests
+
+The pilot uses the GitHub commit pinned in `package.json`. Git must be authenticated with an account that can read the private `playwright-toolkit` repository. Keep the explicit HTTPS port in the dependency URL so Bun fetches through Git and its credential helper.
+
+```powershell
+bun install --frozen-lockfile
+bunx playwright install chromium
+bun run test:e2e
+```
+
+Playwright starts Vite on port 4175 and writes the HTML report to `playwright-report/index.html`. The case IDs in the report match the [editor test matrix](docs/editor-test-cases.md). These checks cover browser interactions. Run the native save and reopen steps in the desktop app.
+
 ## Frontend structure
 
 ```text
