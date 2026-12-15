@@ -176,11 +176,17 @@ function replaceContent(content: JSONContent) {
     editorProps: {
       attributes: { "aria-label": "Visual document content", role: "textbox", "aria-multiline": "true" },
       handleTextInput: (view, from, to, text) => {
-        const { $from } = view.state.selection;
-        if (text !== "/" || locked.value || selectionInTable.value || view.composing || $from.parent.type.spec.code) return false;
+        if (text !== "/" || locked.value || view.composing) return false;
+        // Chromium can deliver the input range before ProseMirror updates the selection.
+        const $from = view.state.doc.resolve(from);
+        if ($from.parent.type.spec.code) return false;
+        for (let depth = $from.depth; depth > 0; depth -= 1) {
+          if ($from.node(depth).type.spec.tableRole === "table") return false;
+        }
         const before = $from.parent.textBetween(0, $from.parentOffset);
         if (before && !/\s$/.test(before)) return false;
-        view.dispatch(view.state.tr.insertText("/", from, to));
+        const transaction = view.state.tr.insertText("/", from, to);
+        view.dispatch(transaction.setSelection(TextSelection.create(transaction.doc, from + 1)));
         commands.start(from);
         return true;
       },

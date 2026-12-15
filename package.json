@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test:e2e": "playwright test",
     "build": "vue-tsc --noEmit && vite build",
     "prepare:crawler-browser": "powershell.exe -NoProfile -File scripts/prepare-crawler-browser.ps1",
     "dev:desktop": "bun run prepare:crawler-browser && cargo build --locked --manifest-path src-tauri/Cargo.toml --bin wits-tools-capture-host && vite",
@@ -38,9 +39,11 @@
     "vue-sonner": "^2.0.9"
   },
   "devDependencies": {
+    "@playwright/test": "^1.60.0",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-vue": "^6.0.7",
+    "playwright-toolkit": "git+https://github.com:443/Vincenthe3231/playwright-toolkit.git#a78920e4bb6f1ad6bfa17205aaa4a3681b35cfb9",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
